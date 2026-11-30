@@ -125,6 +125,13 @@ Concretely, when picked up:
 - Any fetched reference URL is untrusted input: fetch server-side with a size cap
   and a timeout, never follow it into private networks, and run the bytes through
   the existing validation before storing.
+- On the SSRF guard, a published filter (`ssrf-req-filter`, `request-filtering-agent`)
+  was considered per the borrow-first rule and not adopted: both attach a filtering
+  agent that re-resolves the host at connect time, which reopens the DNS-rebinding
+  window this code closes by pinning the connection to the one address it validated;
+  neither re-checks every hop of a redirect. The guard here is deliberately small
+  (one address-range table plus a pinned `lookup`) and fully owned, so it is kept
+  in-tree with its own tests rather than wrapped around a general-purpose agent.
 
 ## Sources
 

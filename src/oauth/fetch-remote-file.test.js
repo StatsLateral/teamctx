@@ -41,12 +41,23 @@ describe('isPrivateAddress — the ranges a model-supplied URL must never reach'
     expect(isPrivateAddress('2002:0808:0808::')).toBe(false); // 8.8.8.8 via 6to4
   });
 
+  it('blocks the special-purpose IPv6 ranges: discard-only, Teredo, NAT64 local-use and documentation', () => {
+    for (const ip of [
+      '100::',                                   // 100::/64 discard-only (RFC 6666)
+      '100::1',
+      '2001:0:4136:e378:8000:63bf:3fff:fdd2',    // 2001::/32 Teredo
+      '64:ff9b:1::7f00:1',                       // 64:ff9b:1::/48 NAT64 local-use
+      '2001:db8::1',                             // 2001:db8::/32 documentation
+    ]) expect(isPrivateAddress(ip), ip).toBe(true);
+  });
+
   it('refuses an IPv6 literal it cannot parse', () => {
     expect(isPrivateAddress('::gggg')).toBe(true);
   });
 
   it('allows a public IPv6 address', () => {
     expect(isPrivateAddress('2606:4700:4700::1111')).toBe(false);
+    expect(isPrivateAddress('2001:4860:4860::8888')).toBe(false); // a public 2001:: address, not Teredo/doc
   });
 
   it('refuses anything that is not an address at all', () => {
@@ -74,6 +85,15 @@ describe('resolveSafeAddress — DNS is checked before we connect', () => {
   it('passes a literal public IP', async () => {
     const { address } = await resolveSafeAddress('8.8.8.8');
     expect(address).toBe('8.8.8.8');
+  });
+
+  it('strips brackets off an IPv6 host and checks it as a literal, not a name', async () => {
+    // [::1] is how a URL carries an IPv6 host; without stripping, isIP rejects it
+    // and it falls through to a resolver. It must be refused as the loopback it is.
+    await expect(resolveSafeAddress('[::1]')).rejects.toBeInstanceOf(RemoteFetchError);
+    // A bracketed public IPv6 literal resolves to itself, with no DNS lookup.
+    const { address } = await resolveSafeAddress('[2606:4700:4700::1111]');
+    expect(address).toBe('2606:4700:4700::1111');
   });
 
   it('surfaces a resolution failure as a RemoteFetchError', async () => {

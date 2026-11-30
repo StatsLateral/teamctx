@@ -108,12 +108,18 @@ export function isPrivateAddress(ip) {
   const zero = (lo, hi) => { for (let i = lo; i < hi; i++) if (b[i] !== 0) return false; return true; };
 
   if (zero(0, 10) && b[10] === 0xff && b[11] === 0xff) return isPrivateAddress(v4(12)); // ::ffff:0:0/96 mapped
-  if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b) return true;     // 64:ff9b::/96 NAT64
+  // 64:ff9b::/32 covers both the well-known NAT64 prefix (64:ff9b::/96) and the
+  // local-use one (64:ff9b:1::/48): a loopback or private IPv4 must not be reached
+  // through either, so block the whole /32 the names share.
+  if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b) return true;     // 64:ff9b::/32 NAT64
   if (b[0] === 0x20 && b[1] === 0x02) return isPrivateAddress(v4(2));                    // 2002::/16 6to4
   // ::/96 compatible, but not :: (unspecified) or ::1 (loopback) handled below.
   if (zero(0, 12) && !(b[12] === 0 && b[13] === 0 && b[14] === 0 && b[15] <= 1)) return isPrivateAddress(v4(12));
 
   if (zero(0, 15) && b[15] <= 1) return true;              // :: unspecified, ::1 loopback
+  if (b[0] === 0x01 && zero(1, 8)) return true;            // 100::/64 discard-only (RFC 6666)
+  if (b[0] === 0x20 && b[1] === 0x01 && b[2] === 0x00 && b[3] === 0x00) return true; // 2001::/32 Teredo
+  if (b[0] === 0x20 && b[1] === 0x01 && b[2] === 0x0d && b[3] === 0xb8) return true; // 2001:db8::/32 documentation
   if (b[0] === 0xfe && (b[1] & 0xc0) === 0x80) return true; // fe80::/10 link-local
   if ((b[0] & 0xfe) === 0xfc) return true;                 // fc00::/7 unique local
   if (b[0] === 0xff) return true;                          // ff00::/8 multicast
@@ -132,19 +138,24 @@ export function isPrivateAddress(ip) {
 export function resolveSafeAddress(hostname, { lookup = dnsLookup, allowPrivate = false } = {}) {
   return new Promise((resolve, reject) => {
     const blocked = ip => !allowPrivate && isPrivateAddress(ip);
-    const literal = isIP(hostname);
+    // A URL keeps an IPv6 host in brackets (`[::1]`), which `isIP` rejects; strip
+    // them so the literal is recognised and range-checked, not mistaken for a name
+    // and sent to a resolver that would fail it only by luck.
+    const host = hostname.length > 2 && hostname[0] === '[' && hostname[hostname.length - 1] === ']'
+      ? hostname.slice(1, -1) : hostname;
+    const literal = isIP(host);
     if (literal) {
-      if (blocked(hostname)) {
-        reject(new RemoteFetchError(`that URL points at a non-public address (${hostname})`));
+      if (blocked(host)) {
+        reject(new RemoteFetchError(`that URL points at a non-public address (${host})`));
       } else {
-        resolve({ address: hostname, family: literal });
+        resolve({ address: host, family: literal });
       }
       return;
     }
-    lookup(hostname, { all: true }, (err, addresses) => {
-      if (err) { reject(new RemoteFetchError(`that URL's host could not be resolved (${hostname})`)); return; }
+    lookup(host, { all: true }, (err, addresses) => {
+      if (err) { reject(new RemoteFetchError(`that URL's host could not be resolved (${host})`)); return; }
       const list = Array.isArray(addresses) ? addresses : [];
-      if (list.length === 0) { reject(new RemoteFetchError(`that URL's host resolved to nothing (${hostname})`)); return; }
+      if (list.length === 0) { reject(new RemoteFetchError(`that URL's host resolved to nothing (${host})`)); return; }
       const bad = list.find(a => blocked(a.address));
       if (bad) { reject(new RemoteFetchError(`that URL resolves to a non-public address (${bad.address})`)); return; }
       resolve({ address: list[0].address, family: list[0].family });
