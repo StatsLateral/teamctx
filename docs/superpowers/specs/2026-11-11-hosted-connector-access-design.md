@@ -147,5 +147,29 @@ refresh flow is written directly against Google's token endpoints rather than
 pulled from an OAuth client library, for the same reason the existing sign-in
 (`src/oauth/google.js`, `provider.js`) is: it is a single provider, a short
 authorization-code-plus-refresh exchange over `fetch`, with teamctx's own KV as
-the only token store. A general OAuth library would add a dependency and its own
-storage model to wrap three `fetch` calls teamctx already makes elsewhere.
+the only token store. The alternative considered was Google's own
+`google-auth-library` (the `OAuth2Client`): it would add a dependency and its own
+storage and refresh model to wrap the four `fetch` calls teamctx already makes
+elsewhere (authorize, exchange, refresh, revoke), with no credential leaving KV
+either way. It is kept in mind for if a second provider or a richer scope arrives;
+one provider and a metadata-only scope did not earn it.
+
+**Maintainer decision — the deployment holds users' Google tokens.** Accepted,
+deliberately, against the usual data-ownership principle (a team's data lives in
+its own git repository, not on the deployment). The reasoning: these are
+*credentials*, not team data — the same class as the AI keys the deployment
+already holds (`src/oauth/ai-keys.js`), stored the same way (encrypted in KV,
+never in the repository). The grant is `drive.metadata.readonly` and nothing
+more: it can read a linked file's existence and `modifiedTime`, never its
+contents, never a listing. So what the deployment holds is a narrow,
+metadata-only key on a personal account, following the AI-keys precedent, not a
+copy of anyone's files.
+
+**Disconnecting ends the grant everywhere.** `/settings/disconnect` is not only
+a local delete. It first stops sharing the connection with every project the
+person shared it with (so a later reconnect cannot silently re-activate stale
+project shares), then clears the stored credential, then revokes the grant at
+Google (`oauth2.googleapis.com/revoke`) so the token stops working at the source
+rather than lingering as a live grant. The revoke is best-effort — the local
+disconnect stands whatever Google answers — and the route validates the provider
+against the known set before acting on it.
