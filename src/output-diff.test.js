@@ -4,7 +4,7 @@
  * these tests never touch storage.
  */
 import { describe, it, expect } from 'vitest';
-import { diffTexts, isDiffableText, diffsForOutputs, MAX_HUNK_LINES } from './output-diff.js';
+import { diffTexts, diffsForOutputs, MAX_HUNK_LINES } from './output-diff.js';
 
 describe('diffTexts', () => {
   it('reports unchanged when the two texts are identical', () => {
@@ -74,22 +74,6 @@ describe('diffTexts', () => {
   });
 });
 
-describe('isDiffableText', () => {
-  it('is true for a text output', () => {
-    expect(isDiffableText({ kind: 'text', body: 'hi' })).toBe(true);
-    expect(isDiffableText({ body: 'hi' })).toBe(true); // kind absent means text
-  });
-  it('is true for a readable-text file output, false for a binary one', () => {
-    expect(isDiffableText({ kind: 'file', file: { name: 'notes.md' } })).toBe(true);
-    expect(isDiffableText({ kind: 'file', file: { name: 'data.csv' } })).toBe(true);
-    expect(isDiffableText({ kind: 'file', file: { name: 'banner.png' } })).toBe(false);
-    expect(isDiffableText({ kind: 'file', file: { name: 'report.pdf' } })).toBe(false);
-  });
-  it('is false for a link output', () => {
-    expect(isDiffableText({ kind: 'link', link: { url: 'https://x' } })).toBe(false);
-  });
-});
-
 describe('diffsForOutputs', () => {
   const txt = (id, body, basedOn) => ({ id, kind: 'text', title: `v ${id}`, body, ...(basedOn ? { basedOn } : {}) });
 
@@ -139,5 +123,16 @@ describe('diffsForOutputs', () => {
     const map = await diffsForOutputs(outs, async () => null); // bytes unavailable
     expect(map.f2).toMatchObject({ diffable: false });
     expect(map.f2.reason).toMatch(/could not be read/);
+  });
+
+  it('calls it tooLarge from the stored size, without reading, when a file output is over the cap', async () => {
+    const outs = [
+      { id: 'f1', kind: 'file', title: 'big.md', file: { name: 'big.md', size: 10 } },
+      { id: 'f2', kind: 'file', title: 'big.md', file: { name: 'big.md', size: 999 }, basedOn: 'f1' },
+    ];
+    let read = 0;
+    const map = await diffsForOutputs(outs, async () => { read += 1; return 'x'; }, { maxChars: 100 });
+    expect(read).toBe(0); // the oversized side short-circuits before any byte read
+    expect(map.f2).toMatchObject({ diffable: true, tooLarge: true, basedOn: 'f1', basedOnTitle: 'big.md' });
   });
 });

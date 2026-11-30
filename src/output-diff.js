@@ -21,15 +21,6 @@ export const MAX_DIFF_CHARS = 50000;
 /** How many changed lines the inline preview carries before it says "truncated". */
 export const MAX_HUNK_LINES = 60;
 
-/** Whether an output's own content can be read as text for a diff. */
-export function isDiffableText(output) {
-  if (!output) return false;
-  const kind = output.kind || 'text';
-  if (kind === 'text') return true;
-  if (kind === 'file') return isReadableTextType(output.file?.name || '');
-  return false; // link outputs carry no bytes
-}
-
 /**
  * A bounded line diff of two texts. Returns line counts always, and a capped
  * preview of the changed lines (`+`/`-`, `···` between separated
@@ -84,7 +75,16 @@ export function diffTexts(before, after, { maxChars = MAX_DIFF_CHARS, maxHunkLin
  */
 export async function diffsForOutputs(outputs, readFileText = async () => null, opts = {}) {
   const list = Array.isArray(outputs) ? outputs : [];
+  const { maxChars = MAX_DIFF_CHARS } = opts;
   const byId = new Map(list.filter(o => o && o.id).map(o => [o.id, o]));
+  // A file output whose stored byte size is already past the character cap can
+  // never produce a shown diff — the preview would be `tooLarge` either way. Say
+  // that from the size alone and never fetch the bytes: on hosted storage the
+  // read is a network request for a file up to the output cap, decoded in full,
+  // only to be thrown away. (A text output's body is already in hand, so it is
+  // left to diffTexts' own length check; this guards only the costly file read.)
+  const overCap = (o) => o?.kind === 'file'
+    && Number.isFinite(Number(o?.file?.size)) && Number(o.file.size) > maxChars;
   const textOf = async (o) => {
     const kind = o.kind || 'text';
     if (kind === 'text') return typeof o.body === 'string' ? o.body : null;
@@ -106,6 +106,10 @@ export async function diffsForOutputs(outputs, readFileText = async () => null, 
     const parent = byId.get(o.basedOn);
     const fact = { basedOn: o.basedOn, basedOnTitle: parent ? (parent.title || null) : null };
     if (!parent) { out[o.id] = { ...fact, diffable: false, reason: 'the earlier version is no longer listed' }; continue; }
+    if (overCap(parent) || overCap(o)) {
+      out[o.id] = { ...fact, diffable: true, tooLarge: true, added: null, removed: null, hunks: [], truncated: true };
+      continue;
+    }
     const [a, b] = [await textOf(parent), await textOf(o)];
     if (a == null || b == null) {
       out[o.id] = { ...fact, diffable: false, reason: noText(a == null ? parent : o) };
