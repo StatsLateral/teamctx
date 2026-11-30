@@ -16,6 +16,7 @@
 
 const AUTHORIZE = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN = 'https://oauth2.googleapis.com/token';
+const REVOKE = 'https://oauth2.googleapis.com/revoke';
 const USERINFO = 'https://openidconnect.googleapis.com/v1/userinfo';
 
 /**
@@ -129,4 +130,30 @@ export async function refreshAccessToken({ refreshToken, clientId, clientSecret,
     throw new ConnectorAuthError(body.error_description || 'Google would not renew the access token.');
   }
   return { accessToken: body.access_token, expiresAt: expiryFrom(body.expires_in) };
+}
+
+/**
+ * Tell Google to revoke the grant, so a token teamctx held stops working at the
+ * source on disconnect rather than lingering as a live grant. Revoking a refresh
+ * token drops the whole grant, its access tokens with it. No client credentials
+ * are needed — the revoke endpoint takes only the token.
+ *
+ * Best-effort by design: a token Google no longer recognises (already revoked,
+ * or expired) answers 400, which is as good as revoked for our purpose, so this
+ * resolves to `{ ok, status }` and never throws. A disconnect must clear the
+ * local record whatever Google says, so the caller treats a false `ok` as a
+ * thing to log, not a thing to fail on.
+ */
+export async function revokeConnectToken({ token, fetchImpl = fetch } = {}) {
+  if (!token) return { ok: false, status: 0 };
+  try {
+    const res = await fetchImpl(REVOKE, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token }),
+    });
+    return { ok: res.status === 200 || res.status === 400, status: res.status };
+  } catch {
+    return { ok: false, status: 0 };
+  }
 }

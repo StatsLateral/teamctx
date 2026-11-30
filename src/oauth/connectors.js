@@ -19,9 +19,25 @@ import { kvGet, kvSet, keys } from './kv.js';
  * Nothing here decides who may connect, or runs the OAuth handshake — the
  * settings page and the per-provider routes do that. This is only the store and
  * the resolver.
+ *
+ * Known limitation: the indexes here (a person's providers, a person's shares, a
+ * project's shares) are maintained by read-modify-write — `kvGet` then `kvSet` —
+ * which is not atomic, so two writes to the *same* index racing each other can
+ * lose one. These are settings-page actions: one person connecting, sharing or
+ * disconnecting their own account, which do not run concurrently in practice, so
+ * a lost update is not a real risk at this layer. If a connector is ever driven
+ * programmatically, these would need an atomic list op (as the daily counters
+ * use `kvIncr`).
  */
 
 const norm = email => String(email || '').trim().toLowerCase();
+
+/**
+ * The connector providers this deployment knows. Only Google Drive for now
+ * (#248). A route that acts on a provider validates against this, so a stray or
+ * forged value touches nothing.
+ */
+export const CONNECTOR_PROVIDERS = Object.freeze(['gdrive']);
 
 // ---- a person's own connection -----------------------------------------
 
@@ -132,6 +148,29 @@ export async function connectionSharedWith({ owner, repo, email, provider } = {}
 export async function connectorSharesBy(email) {
   if (!email) return [];
   return (await kvGet(keys.connectorsSharedBy(norm(email))))?.shares || [];
+}
+
+/**
+ * Fully disconnect a person's provider: stop sharing it with every project they
+ * shared it there, then drop the stored credential. Returns `{ removed }` and
+ * the `connection` as it was before removal, so the caller can revoke its token
+ * at the provider — it is read here first, because removeConnection clears it.
+ *
+ * Unsharing comes first and deliberately: a connection left pointing at projects
+ * after its credential is gone would silently come back to life, aimed at a new
+ * grant, the next time the person reconnects. Clearing the shares means a
+ * reconnect starts from nothing shared, which is the safe default.
+ */
+export async function disconnectConnection({ email, provider } = {}) {
+  if (!email || !provider) return { removed: false, connection: null };
+  const connection = await readConnection({ email, provider });
+  for (const s of await connectorSharesBy(email)) {
+    if (s.provider !== provider) continue;
+    const [owner, repo] = String(s.slug || '').split('/');
+    if (owner && repo) await unshareConnection({ owner, repo, email, provider });
+  }
+  const removed = await removeConnection({ email, provider });
+  return { removed, connection };
 }
 
 // ---- which connection a read runs on ------------------------------------

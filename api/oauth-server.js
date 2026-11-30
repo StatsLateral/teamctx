@@ -7,10 +7,11 @@ import { providerFromEnv, oauthConfigStatus, GITHUB_SCOPES, OAuthCallbackError, 
 import { kvGet, kvSet, kvTake, kvDelete, keys, TTL, isPersistent, secretsConfigured } from '../src/oauth/kv.js';
 import { liveProjects } from '../src/oauth/live-projects.js';
 import { googleAuthorizeUrl, googleUserFromCode } from '../src/oauth/google.js';
-import { connectAuthorizeUrl, exchangeConnectCode } from '../src/oauth/connector-google.js';
+import { connectAuthorizeUrl, exchangeConnectCode, revokeConnectToken } from '../src/oauth/connector-google.js';
 import {
-  writeConnection, removeConnection, connectionsFor, readConnection,
+  writeConnection, connectionsFor, readConnection,
   shareConnection, unshareConnection, connectorSharesBy,
+  disconnectConnection, CONNECTOR_PROVIDERS,
 } from '../src/oauth/connectors.js';
 import { projectKeyDecision } from '../src/oauth/project-key-decision.js';
 import { managersOf } from '../src/managers.js';
@@ -743,12 +744,27 @@ app.get('/settings/connect/gdrive', async (req, res) => {
   }));
 });
 
-/** Disconnect a cloud account. Clears the stored token for this person. */
+/**
+ * Disconnect a cloud account: stop sharing it with every project, clear the
+ * stored token, and revoke the grant at the provider so it does not stay live.
+ */
 app.post('/settings/disconnect', async (req, res) => {
   const user = await currentUser(req);
   if (!user) return signInFor(res, '/settings');
   const prov = String(req.body?.provider || '');
-  if (user.email && prov) await removeConnection({ email: user.email, provider: prov });
+  if (!user.email) return res.redirect(303, '/settings');
+  // Only a provider this deployment knows: a stray or forged value must touch
+  // nothing, and never reach the revoke call below.
+  if (!CONNECTOR_PROVIDERS.includes(prov)) {
+    return res.redirect(303, `/settings?error=${encodeURIComponent('Unknown account type to disconnect.')}`);
+  }
+  const { connection } = await disconnectConnection({ email: user.email, provider: prov });
+  // Revoke at Google so the grant teamctx held stops working at the source, not
+  // only in our store. Best-effort: the local disconnect has already happened and
+  // stands whatever Google answers. Revoking the refresh token drops the whole
+  // grant; fall back to the access token if that is all there is.
+  const token = connection?.refreshToken || connection?.accessToken || null;
+  if (prov === 'gdrive' && token) await revokeConnectToken({ token });
   res.redirect(303, `/settings?disconnected=${encodeURIComponent(prov)}`);
 });
 

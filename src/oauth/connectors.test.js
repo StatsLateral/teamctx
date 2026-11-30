@@ -3,6 +3,7 @@ import { __resetMemory, __resetSecrets, __dumpMemory, kvGet, keys } from './kv.j
 import {
   readConnection, writeConnection, removeConnection, connectionsFor, pickConnection,
   shareConnection, unshareConnection, connectionSharedWith, connectorSharesBy,
+  disconnectConnection,
 } from './connectors.js';
 
 beforeEach(() => { __resetMemory(); __resetSecrets(); });
@@ -61,6 +62,32 @@ describe('removing a connection', () => {
 
   it('reports false when there was nothing to remove', async () => {
     expect(await removeConnection({ email: 'p@a.com', provider: 'gdrive' })).toBe(false);
+  });
+});
+
+describe('disconnecting a connection fully', () => {
+  it('unshares the provider from every project, drops the record, and hands back the token to revoke', async () => {
+    await writeConnection({ email: 'boss@a.com', provider: 'gdrive', accessToken: 'at', refreshToken: 'rt' });
+    await shareConnection({ owner: 'o', repo: 'r', email: 'boss@a.com', provider: 'gdrive' });
+    await shareConnection({ owner: 'o', repo: 's', email: 'boss@a.com', provider: 'gdrive' });
+    // A different provider's share must survive the gdrive disconnect.
+    await shareConnection({ owner: 'o', repo: 'r', email: 'boss@a.com', provider: 'dropbox' });
+
+    const { removed, connection } = await disconnectConnection({ email: 'boss@a.com', provider: 'gdrive' });
+
+    expect(removed).toBe(true);
+    expect(connection.refreshToken).toBe('rt'); // read before removal, so the caller can revoke it
+    expect(await readConnection({ email: 'boss@a.com', provider: 'gdrive' })).toBeNull();
+    // every gdrive share is gone, from both the project record and the person's index...
+    expect(await connectionSharedWith({ owner: 'o', repo: 'r', email: 'boss@a.com', provider: 'gdrive' })).toBe(false);
+    expect(await connectionSharedWith({ owner: 'o', repo: 's', email: 'boss@a.com', provider: 'gdrive' })).toBe(false);
+    expect(await connectorSharesBy('boss@a.com')).toEqual([{ slug: 'o/r', provider: 'dropbox' }]);
+  });
+
+  it('is a no-op that reports nothing when there was no connection', async () => {
+    const { removed, connection } = await disconnectConnection({ email: 'p@a.com', provider: 'gdrive' });
+    expect(removed).toBe(false);
+    expect(connection).toBeNull();
   });
 });
 

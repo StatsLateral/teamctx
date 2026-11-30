@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  connectAuthorizeUrl, exchangeConnectCode, refreshAccessToken,
+  connectAuthorizeUrl, exchangeConnectCode, refreshAccessToken, revokeConnectToken,
   driveCredsFromConnection, ConnectorAuthError, GDRIVE_CONNECT_SCOPES,
 } from './connector-google.js';
 
@@ -77,6 +77,42 @@ describe('refreshAccessToken', () => {
     const fetchImpl = stub({ 'oauth2.googleapis.com/token': () => ({ body: { error: 'invalid_grant' } }) });
     await expect(refreshAccessToken({ refreshToken: 'rt', clientId: 'id', clientSecret: 's', fetchImpl }))
       .rejects.toThrow(ConnectorAuthError);
+  });
+});
+
+describe('revokeConnectToken', () => {
+  const statusStub = (status) => {
+    const calls = [];
+    const fetchImpl = async (url, opts) => { calls.push({ url: String(url), opts }); return { status }; };
+    fetchImpl.calls = calls;
+    return fetchImpl;
+  };
+
+  it('posts the token to the revoke endpoint and reports ok on 200', async () => {
+    const fetchImpl = statusStub(200);
+    const r = await revokeConnectToken({ token: 'rt', fetchImpl });
+    expect(r.ok).toBe(true);
+    expect(fetchImpl.calls[0].url).toContain('oauth2.googleapis.com/revoke');
+    expect(fetchImpl.calls[0].opts.body.toString()).toBe('token=rt');
+  });
+
+  it('treats 400 (already revoked / unknown token) as ok — the grant is not live', async () => {
+    expect((await revokeConnectToken({ token: 'rt', fetchImpl: statusStub(400) })).ok).toBe(true);
+  });
+
+  it('reports not-ok on a server error, without throwing', async () => {
+    expect((await revokeConnectToken({ token: 'rt', fetchImpl: statusStub(500) })).ok).toBe(false);
+  });
+
+  it('reports not-ok when the network call throws, without throwing', async () => {
+    const fetchImpl = async () => { throw new Error('offline'); };
+    expect((await revokeConnectToken({ token: 'rt', fetchImpl })).ok).toBe(false);
+  });
+
+  it('does nothing without a token', async () => {
+    let called = false;
+    await revokeConnectToken({ token: '', fetchImpl: async () => { called = true; return { status: 200 }; } });
+    expect(called).toBe(false);
   });
 });
 

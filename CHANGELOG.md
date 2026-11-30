@@ -60,6 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the fallback for members who have not connected their own. teamctx stores only
   the OAuth token, in its own key store, and uses it to read one thing — whether
   a linked file still exists and when it last changed — never a file's contents.
+  Disconnecting stops sharing the connection with every project and revokes the
+  grant at the provider, so it stops working at the source, not only in teamctx.
 - **Attach a file as a task output.** `teamctx task attach <task> <path>` keeps a
   deliverable — an image, a PDF, a spreadsheet — in the project’s repository as a
   working output, up to 10 MB, reviewed like any other output. The type is checked

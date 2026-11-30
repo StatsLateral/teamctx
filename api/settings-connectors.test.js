@@ -108,6 +108,32 @@ describe('disconnecting', () => {
     expect(r.location).toBe('/settings?disconnected=gdrive');
     expect(await readConnection({ email: 'priya@acme.com', provider: 'gdrive' })).toBeNull();
   });
+
+  it('stops sharing with every project and revokes the grant at Google', async () => {
+    await writeConnection({ email: 'priya@acme.com', provider: 'gdrive', accessToken: 'at', refreshToken: 'rt' });
+    await shareConnection({ owner: 'acme', repo: 'ledger', email: 'priya@acme.com', provider: 'gdrive' });
+    const revoked = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = async (u, o) => {
+      if (String(u).includes('oauth2.googleapis.com/revoke')) { revoked.push(o?.body?.toString()); return { status: 200 }; }
+      return real(u, o);
+    };
+    try {
+      const r = await as(GOOGLE, '/settings/disconnect', { method: 'POST', form: { provider: 'gdrive' } });
+      expect(r.location).toBe('/settings?disconnected=gdrive');
+    } finally { globalThis.fetch = real; }
+    expect(revoked).toEqual(['token=rt']); // the refresh token, which drops the whole grant
+    expect(await connectionSharedWith({ owner: 'acme', repo: 'ledger', email: 'priya@acme.com', provider: 'gdrive' })).toBe(false);
+    expect(await connectorSharesBy('priya@acme.com')).toEqual([]);
+  });
+
+  it('refuses an unknown provider and touches nothing', async () => {
+    await writeConnection({ email: 'priya@acme.com', provider: 'gdrive', accessToken: 'at' });
+    const r = await as(GOOGLE, '/settings/disconnect', { method: 'POST', form: { provider: 'evil' } });
+    expect(r.status).toBe(303);
+    expect(r.location).toMatch(/error=/);
+    expect(await readConnection({ email: 'priya@acme.com', provider: 'gdrive' })).not.toBeNull();
+  });
 });
 
 describe('the settings page', () => {
