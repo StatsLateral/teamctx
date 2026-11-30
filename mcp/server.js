@@ -1699,6 +1699,13 @@ export function makeHandlers(projectRoot) {
     },
 
     async attach_file_from_url(args = {}) {
+      // The fetch happens inside the hosted network, so the SSRF guard and the
+      // server-side fetcher only exist here; a clone fetches with no such shield
+      // and should use the command line, which reads the file off the local disk.
+      if (!isHosted) {
+        throw new Error('attach_file_from_url is only available on the hosted connector. '
+          + 'On the command line, attach a file with `teamctx task attach <task> <file>`.');
+      }
       const teamctxDir = dir();
       const config = readConfig(teamctxDir);
       await assertTaskInScope(teamctxDir, args.id);
