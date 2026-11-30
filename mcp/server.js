@@ -66,6 +66,7 @@ import {
 import { takeDailyContribution } from '../src/oauth/agent-tokens.js';
 import { createUploadTicket } from '../src/oauth/upload-tickets.js';
 import { fetchRemoteFile, fileNameFromUrl, RemoteFetchError } from '../src/oauth/fetch-remote-file.js';
+import { takeDailyUrlFetch } from '../src/oauth/fetch-quota.js';
 import { FILE_OUTPUT_EXTENSIONS, FILE_OUTPUT_TYPES, extensionOf, humanBytes, MAX_PAGE_UPLOAD_BYTES } from '../src/file-output.js';
 import { contextFreshness, freshnessLine, withFreshness } from '../src/freshness.js';
 
@@ -1727,6 +1728,19 @@ export function makeHandlers(projectRoot) {
           + (args.name ? '' : ' If the URL does not end in the file name, pass `name` with the right extension.'));
       }
 
+      // Only a signed-in person reaches this tool — an agent token cannot, the
+      // by-URL fetch not being one of its three tools, so the agent's own daily
+      // limit never covers this path. Cap it per person per day instead, and
+      // count the attempt before the fetch, so probing a run of URLs spends the
+      // budget just as fetching real files does rather than being free.
+      const { actor } = await who(teamctxDir, config);
+      const quota = await takeDailyUrlFetch({ key: actor.key });
+      if (!quota.ok) {
+        throw new Error(`This account has fetched ${quota.limit} files by URL today, its daily limit. `
+          + `It can fetch more after ${quota.resetsAt}. A file already to hand can be attached with `
+          + 'request_upload, or by the person with `teamctx task attach`, which does not count against this.');
+      }
+
       let fetched;
       try {
         fetched = await fetchRemoteFile(url, { maxBytes: MAX_PAGE_UPLOAD_BYTES });
@@ -1735,7 +1749,6 @@ export function makeHandlers(projectRoot) {
         throw e;
       }
 
-      const { actor } = await who(teamctxDir, config);
       const r = await saveFileOutput({
         id: task.id, bytes: fetched.bytes, name, title: args.title, notes: args.notes,
         prompt: args.prompt, basedOn: args.basedOn, source: 'mcp', actor,

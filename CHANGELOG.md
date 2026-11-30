@@ -16,7 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the model. The fetch is guarded: http/https only, public addresses only (a URL
   resolving to a private or internal host is refused, with the connection pinned
   to the checked address so a name cannot rebind), redirects re-checked each hop,
-  and the body capped and the request timed. The file is size- and type-checked
+  and the body capped and the request timed. It runs on the hosted connector
+  only, and a per-person daily cap bounds how many files one account may pull in
+  by URL. The file is size- and type-checked
   on arrival and stored under the caller's name, exactly as a page upload is
   (up to 4 MB). This is the "by reference" counterpart to `request_upload`, which
   sends bytes up from a sandbox, and to `task_attach_link`, which keeps a file in

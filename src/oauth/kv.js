@@ -509,6 +509,8 @@ export const keys = {
   agentLastUsed: id => `teamctx:agent:last-used:${id}`,
   /** How many contributions an agent has sent on one UTC day. 2 days. */
   agentDaily: (id, day) => `teamctx:agent:daily:${id}:${day}`,
+  /** How many files a signed-in person has fetched by URL on one UTC day. 2 days. */
+  urlFetchDaily: (key, day) => `teamctx:fetch:daily:${key}:${day}`,
   /**
    * A project's Slack incoming webhook (#182), set by a manager in Settings:
    * `{ url, setBy, setAt }`. A credential, so it lives here and never in the
