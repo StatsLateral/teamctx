@@ -159,6 +159,24 @@ async function openProject({ owner, repo, user }, body) {
   });
 }
 
+// How many tasks (and queued items) the page builds at once. Each can trigger
+// file reads for its output diffs, and on hosted storage every read is a network
+// request, so an unbounded Promise.all over every task would open one burst of
+// reads per output across the whole project at once. A small pool keeps the page
+// building steadily without that thundering herd, while preserving input order.
+const VIEW_BUILD_CONCURRENCY = 6;
+
+async function mapWithLimit(items, limit, fn) {
+  const list = Array.isArray(items) ? items : [];
+  const out = new Array(list.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < list.length) { const i = next++; out[i] = await fn(list[i], i); }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, list.length)) }, worker));
+  return out;
+}
+
 export async function readProjectView({ owner, repo, user }) {
   return openProject({ owner, repo, user }, async ({ config, actor, isManager, allowed }) => {
     const members = listMembers({}).filter(m => m.kind !== 'agent');
@@ -282,9 +300,10 @@ export async function readProjectView({ owner, repo, user }) {
     const floor = floors.length ? floors.reduce((a, b) => (a < b ? a : b)) : null;
     if (floor) await prepareChanges({ after: floor });
     const allChanges = floor ? listChanges({ after: floor }) : [];
-    const tasks = await Promise.all(allTasks
-      .filter(t => inScope(allowed, resolveTarget(t.workstream)))
-      .map(async (t) => {
+    const tasks = await mapWithLimit(
+      allTasks.filter(t => inScope(allowed, resolveTarget(t.workstream))),
+      VIEW_BUILD_CONCURRENCY,
+      async (t) => {
         const saved = savedOn(t);
         const outs = outputsOn(t, saved);
         return {
@@ -315,7 +334,7 @@ export async function readProjectView({ owner, repo, user }) {
             return found.changes.length || found.others ? changedSummary(found, labelFor(config)) : null;
           })(),
         };
-      }));
+      });
 
     // The queue is the manager's to clear, so only they are shown what is in it.
     // What a queued break would take with it, so the manager reads the impact
@@ -335,7 +354,7 @@ export async function readProjectView({ owner, repo, user }) {
         records: restingOn(everything, a.id).records.map(r => ({ id: r.id, type: r.type, text: r.text })),
       }));
     const pending = isManager
-      ? await Promise.all(queued.map(async q => ({
+      ? await mapWithLimit(queued, VIEW_BUILD_CONCURRENCY, async q => ({
         id: q.id,
         // The number it is known by while it waits, if its workstream gave it one.
         number: q.number || null,
@@ -363,7 +382,7 @@ export async function readProjectView({ owner, repo, user }) {
           const task = allTasks.find(t => touchesTask(q, t.id));
           return task ? historyOf(task) : historyOf(null, [q]);
         })(),
-      })))
+      }))
       : null;
 
     // What the project was drawn from (#168), for the Connected sources drawer.
