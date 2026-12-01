@@ -47,8 +47,11 @@ describe('choosing how to sign in', () => {
     await pending();
     await lend();
     const { body } = await get('/oauth/choose?state=s1');
-    expect(body).toMatch(/Continue with GitHub[\s\S]*For the manager, and anyone who works in the repository/);
-    expect(body).toMatch(/Continue with Google[\s\S]*invited to the project by email/);
+    expect(body).toMatch(/Team managers[\s\S]*set up the project[\s\S]*Continue with GitHub \(For Team Managers\)/);
+    expect(body).toMatch(/Team members[\s\S]*invited by email[\s\S]*Continue with Google \(For Team Members\)/);
+    // Two different people, two different colours.
+    expect(body).toContain('card role-manager');
+    expect(body).toContain('card role-member');
     // GitHub first: it is the one the manager needs.
     expect(body.indexOf('Continue with GitHub')).toBeLessThan(body.indexOf('Continue with Google'));
   });
