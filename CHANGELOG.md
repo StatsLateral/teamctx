@@ -132,6 +132,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the raw error — including the session key — on the page. The person now sees a
   clean message (and, when a key is missing, a note to configure one); the
   detail goes to the server log.
+- **A member who signs in with the wrong GitHub account gets a plain message, not
+  "PAT lacks access".** Someone invited by email whose GitHub account is not a
+  collaborator on the private repository used to see a developer's error about a
+  personal access token. They now read that the project was shared with their
+  email address and are told to sign in with Google using that address, or to ask
+  the manager to add their GitHub account — and no web page shows "PAT" or a raw
+  status any more. The exact technical reason still goes to the command line and
+  the server log (#342).
 
 ## [0.5.3] - 2026-11-09
 
