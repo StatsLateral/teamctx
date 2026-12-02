@@ -127,6 +127,36 @@ async function openProject({ owner, repo, user }, body) {
         `${owner}/${repo} is shared through GitHub access its manager lent, and GitHub no longer accepts it. `
         + 'Nothing is wrong with your account. Ask the manager to lend the access again from teamctx Settings.');
     }
+    // A 404 means the token used cannot see the (private) repo. The raw message
+    // carries "PAT", which means nothing on a web page, so no 404 echoes it — the
+    // technical detail stays in the CLI and the logs (see #342).
+    if (e.code === 'GITHUB_REPO_404') {
+      // A GitHub sign-in reads with its own token, so a 404 is that account, not
+      // the project — most often a member invited by email who signed in with a
+      // GitHub account the repo does not list. Signing in again as the same
+      // account would only 404 again, so this is a plain, terminal message, not a
+      // sign-in redirect. If the project has lent GitHub access it is real and
+      // private and the invited-by-email case is near-certain, so we can say so;
+      // without a lent credential we cannot confirm the repo was shared at all (a
+      // 404 also covers a mistyped URL), so the wording stays conditional.
+      if (actor.source === 'github') {
+        const lent = await projectRepoToken(owner, repo);
+        if (lent) {
+          throw new ProjectViewError(
+            `${owner}/${repo} was shared with your email, not this GitHub account. `
+            + 'Sign in with Google using your invited address, or ask the manager to add your GitHub account.');
+        }
+        throw new ProjectViewError(
+          `${owner}/${repo} could not be read with your GitHub account. `
+          + 'If you were invited by email, sign in with Google instead. Otherwise, check the address.');
+      }
+      // A Google sign-in reads through the credential the project lent; a 404 on
+      // it means that credential can no longer see the repo (its access was
+      // removed, or the repo was renamed or moved). The manager fixes it.
+      throw new ProjectViewError(
+        `${owner}/${repo} could not be read through the GitHub access its manager lent. `
+        + 'Ask the manager to re-check the project’s GitHub access in Settings.');
+    }
     throw new ProjectViewError(`${owner}/${repo} could not be read: ${e.message}`);
   }
 

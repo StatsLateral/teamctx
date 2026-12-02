@@ -40,12 +40,27 @@ So the one string a web reader can ever see with "PAT" in it is the adapter's
 
 ## What changes
 
-A single new branch in the `openProject` catch, **above** the generic line 129:
-when the failure is a GitHub **404** *and* the person signed in with GitHub
-(`actor.source === 'github'`), throw a `ProjectViewError` carrying plain copy
-instead of the adapter sentence. The adapter message is left exactly as is — the
-CLI and the server logs still get the precise technical reason. This is error
-mapping in our own view layer, as the issue asks; no new plumbing.
+A new branch in the `openProject` catch, **above** the generic line 129, that
+intercepts **every** GitHub **404** (`e.code === 'GITHUB_REPO_404'`) so the raw
+adapter sentence — the only web-reachable text with "PAT" in it — never reaches a
+page, whichever way the person signed in. The adapter message itself is left
+exactly as is, so the CLI and the server logs still get the precise technical
+reason. This is error mapping in our own view layer, as the issue asks; no new
+plumbing.
+
+Inside that branch:
+
+- **A GitHub sign-in** (`actor.source === 'github'`) reads with its *own* token,
+  so a 404 is about that account — the invited-by-email case. It gets the plain
+  copy below (confident when a credential is lent, conditional otherwise).
+- **A Google sign-in** reads through the credential the project lent; a 404 there
+  means that credential can no longer see the repo. It gets a short
+  manager-directed message (check the project's GitHub access) — still no "PAT",
+  no raw status.
+
+A non-404 failure (a 500, a parse error, a network drop) still falls through to
+the generic `could not be read: ${e.message}` line, unchanged; none of those carry
+"PAT".
 
 Nothing about access control changes. The repo stays private; we only change the
 words shown after the same refusal.
@@ -100,20 +115,20 @@ change by the manager.
 
 ### Proposed copy (with decision 2b)
 
-- **Lent token present (project is real and private):**
-  > You're signed in with GitHub, but **{owner}/{repo}** was shared with your
-  > email address, not this GitHub account. Sign in with Google using the address
-  > you were invited with, or ask the project's manager to add your GitHub account
-  > to the repository.
-- **No lent token (can't confirm it's a shared project):**
-  > **{owner}/{repo}** could not be read with your GitHub account. If you were
-  > invited by email, sign in with Google using that address. Otherwise, check the
-  > address bar, or ask the project's manager to add your GitHub account to the
-  > repository.
+One short line each — the fault, then the one thing to do:
 
-Neither mentions "PAT" or a status code. The manager-facing "add your GitHub
-account to the repository" is the real remedy (collaborator access), stated in
-plain terms.
+- **GitHub sign-in, lent token present (project is real and private):**
+  > **{owner}/{repo}** was shared with your email, not this GitHub account. Sign
+  > in with Google using your invited address, or ask the manager to add your
+  > GitHub account.
+- **GitHub sign-in, no lent token (can't confirm it's a shared project):**
+  > **{owner}/{repo}** could not be read with your GitHub account. If you were
+  > invited by email, sign in with Google instead. Otherwise, check the address.
+- **Google sign-in, lent credential 404s:**
+  > **{owner}/{repo}** could not be read through the GitHub access its manager
+  > lent. Ask the manager to re-check the project's GitHub access in Settings.
+
+None mentions "PAT" or a status code.
 
 ## Scope
 
@@ -126,8 +141,9 @@ available in the module.
 - `src/adapters/github.js` message **text** — kept verbatim for the CLI and logs
   (only a non-visible `code`/`status` is added).
 - Any access-control behaviour — the repo stays private; a 404 is still a 404.
-- The **401** branch and the Google-sign-in paths (`member-access.js`), which
-  already have their own friendly copy.
+- The **401** branch and `member-access.js`'s own roster/consent messages. (A
+  Google sign-in's *404* is newly mapped here too — see "What changes" — purely so
+  no 404 echoes "PAT"; its access checks are untouched.)
 - Other hosted pages: the same `openProject` is the single choke point every
   project page reads through, so one branch covers them all.
 
