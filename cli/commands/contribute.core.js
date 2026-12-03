@@ -316,7 +316,9 @@ export async function contributeCore({
   const pickedUp = new Set(operations
     .filter(o => o?.type === 'removeTask')
     .map(o => o.id)
-    .filter(id => { try { return listOutputs(id, teamctxDir).length > 0; } catch { return false; } }));
+    // Fail closed: if a task's outputs can't be read, treat it as worked so the
+    // removal is refused rather than letting a delete we can't verify through.
+    .filter(id => { try { return listOutputs(id, teamctxDir).length > 0; } catch { return true; } }));
   const updated = withCounters(teamctxDir, current => {
     if (comparisonFingerprint(comparisons) !== comparisonFingerprint(comparisonRecords({ config: current, target: targetId, teamctxDir }))) {
       throw new Error('Context changed after the contradiction check. The contribution was logged; try it again before applying.');

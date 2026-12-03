@@ -137,6 +137,16 @@ describe('archiving a task that has been worked', () => {
     expect(reopened.status).toBe('open');
   });
 
+  it('refuses to archive unless the caller is a manager (the CLI path is gated too)', async () => {
+    // Retiring a task shapes the plan everyone reads, so it is a manager's call
+    // on the CLI as well, not only through the MCP tool (#320). Open it first so
+    // there is a live task for a member to try to archive.
+    await archiveBackToOpen(task.id);
+    await expect(as(member, () => setTaskStatus({ id: task.id, status: 'archived', teamctxDir: dir })))
+      .rejects.toThrow();
+    expect(readTree('sales', dir).tasks.find(t => t.id === task.id).status).toBe('open');
+  });
+
   it('refuses to mark an archived task done — it must be un-archived first', async () => {
     // Already archived (beforeEach). A retired task is out of the plan, so it
     // cannot be quietly completed; it is refused rather than silently un-archived.

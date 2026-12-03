@@ -12,7 +12,7 @@ import {
   writeConfig, writeProject, writeWorkstream, listQueue, readApprovals,
   readTree, writeTree, readTask, listChanges, readConfig, readTreeMd,
 } from '../../src/storage.js';
-import { addTask, saveOutput, submitTask } from './task.core.js';
+import { addTask, saveOutput, submitTask, setTaskStatus } from './task.core.js';
 import { approveReview } from './review.core.js';
 import { listPendingReviews } from './review.core.js';
 import { callClaude } from '../../src/ai.js';
@@ -79,6 +79,23 @@ describe('accepting a task submission', () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({ id: r.id, tree: 'sales' });
     expect(entries[0].touched.tasks).toContain(task.id);
+  });
+
+  it('approving a submission on an archived task never flips it back to done', async () => {
+    // A member submits, the manager archives the task, then approves the waiting
+    // item. An archived task is out of the plan and cannot be completed (#320),
+    // so the output and acceptance are still recorded, but the task stays
+    // archived — it is not marked done and the archived stamp is not cleared.
+    const o = (await save(member, { body: 'v1', title: 'Draft 1' })).output;
+    const r = await submit(member);
+    await as(manager, () => setTaskStatus({ id: task.id, status: 'archived', teamctxDir: dir }));
+    await as(manager, () => approveReview({ id: r.id, teamctxDir: dir }));
+    const t = readTask(task.id, dir).task;
+    expect(t.status).toBe('archived');
+    expect(t.archivedAt).not.toBeNull();
+    expect(t.doneAt).toBeNull();
+    // The submitted output is still on record.
+    expect(readApprovals(dir)[r.id]).toMatchObject({ forTask: task.id, outputs: [o.id] });
   });
 
   it('applies only the facts and task changes the manager picked', async () => {

@@ -754,11 +754,11 @@ export async function setTaskStatus({
   const me = await resolveDisplayName({ actor: resolved, config, teamctxDir });
   const by = { key: resolved?.key || null, name: me };
   const wasArchived = task.status === 'archived';
-  // Un-archiving returns a task to the plan everyone reads, exactly as archiving
-  // takes it out of it, so it is a manager's call — and reopen must not be a way
-  // around the archive gate. (Reopening a merely done task stays open to whoever
-  // worked it.)
-  if (status === 'open' && wasArchived) {
+  // Archiving takes a task out of the plan everyone reads, and un-archiving puts
+  // it back; both are a manager's call. Reopen must not be a way around the
+  // archive gate either. (Reopening a merely done task stays open to whoever
+  // worked it.) The MCP tools gate separately; this covers the CLI path (#320).
+  if (status === 'archived' || (status === 'open' && wasArchived)) {
     assertManager(config, { actor: resolved, displayName: me });
   }
   const updated = withStatus(task, status, by);
@@ -889,7 +889,7 @@ async function removeAcceptedTask({ task, accepted, reason, source, config, team
     stillActive = [
       ...(tree.records || []).filter(r => isActive(r) && (createdByAcceptance(r) || onTask(r)))
         .map(r => ({ kind: 'record', id: r.id, type: r.type, text: r.text })),
-      ...(tree.tasks || []).filter(t => createdByAcceptance(t) && t.status !== 'done')
+      ...(tree.tasks || []).filter(t => createdByAcceptance(t) && t.status !== 'done' && t.status !== 'archived')
         .map(t => ({ kind: 'task', id: t.id, key: t.key || null, title: t.title })),
     ];
   });
