@@ -297,18 +297,22 @@ describe('getting there', () => {
       repo.prefetchErrorCode = 'GITHUB_REPO_404';
     };
 
-    it('tells a member invited by email to use Google, when the project lends access', async () => {
-      await lend(); // a lent credential means the project is real and private
+    it('never confirms the repo exists, even when the project lends access', async () => {
+      // GitHub 404s (not 403s) so a stranger who guesses owner/repo learns
+      // nothing. The message must hold that line: a lent credential proves the
+      // repo is real, but saying so would confirm it, so the copy stays
+      // conditional either way and never claims "shared with your email".
+      await lend();
       asRepo404();
       const { status, body } = await visit('/project/acme/ledger', MANAGER);
       expect(status).toBe(403);
-      expect(body).toMatch(/shared with your email, not this GitHub account/);
-      expect(body).toMatch(/Sign in with Google/);
+      expect(body).toMatch(/If you were invited by email, sign in with Google/);
+      expect(body).not.toMatch(/shared with your email/);
       expect(body).not.toContain('PAT');
       expect(body).not.toMatch(/could not be read: github:/);
     });
 
-    it('stays conditional when the project has lent no access (a 404 can also be a wrong URL)', async () => {
+    it('gives the same conditional copy when the project has lent no access', async () => {
       asRepo404(); // no lend()
       const { status, body } = await visit('/project/acme/ledger', MANAGER);
       expect(status).toBe(403);
