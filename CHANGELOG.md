@@ -123,6 +123,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   variables on Vercel; it detects the repository and runs `init`.
 
 ### Fixed
+- **You stay signed in across refreshes, link clicks and new tabs.** The hosted
+  sign-in was a fixed one-hour session, so clicking a teamctx link or refreshing
+  the page could send you back to sign-in mid-use. A session now lasts 24 hours
+  from your last activity and slides forward on each request, and the cookie is a
+  session cookie — it rides refreshes and new tabs and ends when you close the
+  browser. Sliding is capped at 7 days from sign-in, so a session cannot live
+  indefinitely. Signing out still clears it everywhere. (#351)
 - **A person added to a project now sees it on their home page.** Adding someone by
   email put them on the roster but not on the list of projects the hosted server shows them,
   so they saw nothing until they connected. Someone already added needs to connect once, or
