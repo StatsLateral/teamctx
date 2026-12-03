@@ -30,7 +30,7 @@ unchanged — it still offers download.
    - text types (`txt`, `md`, `csv`, `json`) — decode UTF-8 (already validated as
      text at upload);
    - `docx` — `mammoth` (→ plain text);
-   - `xlsx` — SheetJS (`xlsx`), each sheet flattened to CSV-like rows;
+   - `xlsx` — `exceljs`, each sheet flattened to CSV-like rows;
    - `pdf` — a maintained text extractor (`pdfjs-dist` text content);
    - `pptx` — **out of this version** (slide XML extraction is fiddlier and lower
      value); it stays download-only, reported honestly as "no text extracted".
@@ -49,11 +49,19 @@ unchanged — it still offers download.
    script execution and the output bounded. A docx/xlsx is a ZIP whose upload cap
    is on its *compressed* size, so before a parser unpacks one its central
    directory is read and the file refused if it declares more than 50 MB of
-   contents or more than 4096 entries — a decompression bomb is turned away
-   before a byte is expanded. Every extraction is also run under a timeout, so a
-   slow or hostile parse cannot hold the read open. The `text` excerpt is file
-   content and therefore untrusted; `get_task` tells the assistant to read it as
-   data, not as instructions.
+   contents or more than 4096 entries, or if the directory cannot be read at all
+   (a malformed or ZIP64 archive is refused rather than handed to the parser —
+   fail closed). This is a **pre-filter, not a hard guarantee**: the declared
+   sizes are untrusted and can understate the real ones, and `mammoth`/`exceljs`
+   still decompress what they are given into memory, so the compressed 10 MB
+   upload cap is the backstop. Extraction is also run under a **best-effort**
+   timeout: it unblocks an I/O-bound or awaiting parse, but a purely CPU-bound
+   inflate blocks the event loop and runs to completion before the timer fires —
+   a hard kill would need a killable worker/child process, deferred. The `text`
+   excerpt is file content and therefore untrusted; `get_task` and the server
+   instructions tell the assistant to read it as data, not as instructions. A
+   docx/xlsx/pdf is not scanned for secrets at upload (that scan reads text files
+   only), so the extracted excerpt is scanned and withheld on a hit.
 5. **Surface:** the output an assistant reads in full through `get_task` gains a
    `text` excerpt field for a supported type (alongside the existing `file`
    metadata). That is the only read that returns an output's content —
@@ -68,11 +76,11 @@ unchanged — it still offers download.
   grain), and a stored excerpt can drift. Rejected for v1; revisit if on-read
   cost ever shows up.
 - **Markdown via MarkItDown (named in the issue).** It is Python; this is a Node
-  codebase, so a per-format Node library is the fit (mammoth, SheetJS, pdfjs).
+  codebase, so a per-format Node library is the fit (mammoth, exceljs, pdfjs).
 
 ## New dependencies
 
-`mammoth` (docx), `xlsx`/SheetJS (xlsx), and a PDF text library (`pdfjs-dist`).
+`mammoth` (docx), `exceljs` (xlsx), and a PDF text library (`pdfjs-dist`).
 All are widely used and permissively licensed; each will be pinned and checked.
 Note: these add to the hosted serverless bundle, so the build will confirm the
 function stays within limits — a reason to keep pdf/pptx scope tight.

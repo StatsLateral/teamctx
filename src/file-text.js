@@ -20,6 +20,7 @@
  */
 
 import { zipDeclaredFootprint } from './formats/docx.js';
+import { scanForSecrets } from './secret-scan.js';
 
 /** The most text an excerpt carries. Enough to work from; never a whole file. */
 export const MAX_EXTRACT_CHARS = 20000;
@@ -36,9 +37,13 @@ export const EXTRACTABLE_EXTENSIONS = ['txt', 'md', 'csv', 'json', 'docx', 'xlsx
 const MAX_ZIP_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 4096;
 
-// A hostile or malformed file must not be able to hold the read open: a slow
-// parse is abandoned after this, and the read returns a reason like any other
-// unreadable file. The dangling parse settles on its own and is discarded.
+// A slow read returns a reason after this instead of hanging the caller. It is
+// best-effort, not a hard kill: the timer only rejects the race, so an
+// I/O-bound or awaiting parse unblocks, but a purely CPU-bound inflate blocks
+// the event loop and runs to completion before the timer can fire, and the
+// dangling parse settles on its own. The real bounds on a hostile file are the
+// 10 MB compressed upload cap and the declared-footprint pre-filter above, not
+// this timeout. (A killable worker would make it a hard guarantee; deferred.)
 const EXTRACT_TIMEOUT_MS = 10000;
 const TIMEOUT_MARK = '__extract_timeout__';
 
@@ -57,14 +62,17 @@ export function noTextReason(ext) {
  * A reason to refuse a ZIP-based file (docx/xlsx) before unpacking it, or null.
  *
  * The declared sizes are read from the central directory without inflating
- * anything. A file whose bytes are not a readable ZIP returns null, so the real
- * parser still runs and reports its own failure — this guards only against a
- * directory that declares more than we will ever keep.
+ * anything. This is only a pre-filter: the central directory can understate the
+ * real sizes, so it is not a hard guarantee against a crafted bomb (see the spec
+ * on the residual risk). What it does guarantee is that nothing is handed to a
+ * parser unchecked: if the directory cannot be read at all — a malformed
+ * directory, or a ZIP64 archive this reader does not parse — the file is refused
+ * (fail closed) rather than passed to mammoth/exceljs to inflate blindly.
  */
 function zipFootprintProblem(bytes) {
   let footprint;
   try { footprint = zipDeclaredFootprint(Buffer.from(bytes)); }
-  catch { return null; }
+  catch { return 'the file could not be read as a ZIP archive and was not opened'; }
   if (footprint.uncompressedTotal > MAX_ZIP_UNCOMPRESSED_BYTES) {
     return `the file declares more than ${Math.round(MAX_ZIP_UNCOMPRESSED_BYTES / (1024 * 1024))} MB of contents and was not read`;
   }
@@ -117,6 +125,9 @@ async function fromXlsx(bytes, maxChars) {
   for (const ws of wb.worksheets) {
     parts.push(`# ${ws.name}`);
     ws.eachRow({ includeEmpty: false }, (row) => {
+      // Once we already hold more than the cap would keep, stop appending — a
+      // single huge sheet must not build a giant string we will only trim away.
+      if (total > maxChars) return;
       const cells = [];
       row.eachCell({ includeEmpty: true }, (cell) => cells.push(cellText(cell)));
       const line = cells.join(', ');
@@ -178,6 +189,19 @@ export async function extractOutputText(bytes, ext, { maxChars = MAX_EXTRACT_CHA
 
     if (!raw || !raw.trim()) return none('no readable text was found in the file');
     const { text, truncated } = bound(raw, maxChars);
+    // The upload secret scan reads text files only, so a docx/xlsx/pdf is never
+    // scanned at upload — but extracting its text now sends it to the assistant
+    // and its model provider. Scan those extracted excerpts and withhold on a
+    // hit, so a key buried in a document does not leak the way a key in a .txt
+    // cannot. The plain-text types were already scanned (and could be allowed
+    // with --allow-secrets) at upload, so they are not re-blocked here. (#250)
+    if (['docx', 'xlsx', 'pdf'].includes(e)) {
+      const findings = scanForSecrets(text);
+      if (findings.length) {
+        const kinds = [...new Set(findings.map(f => f.rule))].join(', ');
+        return none(`a possible secret (${kinds}) was found in the file, so its text is withheld; download the file to read it`);
+      }
+    }
     return { text, truncated, note: null };
   } catch (err) {
     // Never let a malformed, hostile or slow file break the read around it.

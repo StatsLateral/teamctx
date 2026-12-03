@@ -161,4 +161,28 @@ describe('extractOutputText', () => {
     const r = await extractOutputText(docx, 'docx');
     expect(r.text).toContain('Hello from the docx fixture.');
   });
+
+  it('refuses a docx/xlsx whose ZIP directory cannot be read, rather than unpacking it (fail closed)', async () => {
+    // A malformed or ZIP64 central directory used to return null here, and the
+    // real parser then inflated the file unchecked. Now an unreadable directory
+    // is refused up front, before mammoth/exceljs ever see the bytes (#250).
+    for (const ext of ['docx', 'xlsx']) {
+      const r = await extractOutputText(enc('PK\u0003\u0004 not a readable archive'), ext);
+      expect(r.text).toBeNull();
+      expect(r.note).toMatch(/ZIP archive/);
+    }
+  });
+
+  it('withholds the text when a docx/xlsx excerpt looks to hold a secret', async () => {
+    // docx/xlsx/pdf are not scanned at upload (that scan reads text files only),
+    // so a key buried in a document would otherwise reach the assistant and its
+    // model provider on a read. The excerpt is scanned and withheld on a hit (#250).
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Keys');
+    ws.addRow(['token', 'AKIAIOSFODNN7EXAMPLE']);
+    const withSecret = new Uint8Array(await wb.xlsx.writeBuffer());
+    const r = await extractOutputText(withSecret, 'xlsx');
+    expect(r.text).toBeNull();
+    expect(r.note).toMatch(/secret/);
+  });
 });
