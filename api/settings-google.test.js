@@ -98,9 +98,25 @@ describe('signing in', () => {
     try {
       const res = await real(`${base}/oauth/google/callback?code=c&state=abc`, { redirect: 'manual' });
       expect(res.status).toBe(303);
-      const sid = /teamctx_sid=([^;]+)/.exec(res.headers.get('set-cookie'))[1];
-      expect(await kvGet(keys.session(sid))).toMatchObject({ email: 'dev@example.com', token: null, source: 'google' });
+      const cookie = res.headers.get('set-cookie');
+      const sid = /teamctx_sid=([^;]+)/.exec(cookie)[1];
+      // A session cookie, no Max-Age: it rides refreshes and link clicks but the
+      // browser drops it on quit (#351). The stamp lets the session slide.
+      expect(cookie).not.toMatch(/Max-Age/i);
+      expect(await kvGet(keys.session(sid))).toMatchObject({ email: 'dev@example.com', token: null, source: 'google', signedInAt: expect.any(Number) });
     } finally { globalThis.fetch = real; }
+  });
+
+  it('signs out a session that has passed its absolute cap, even mid-use', async () => {
+    // Sliding keeps a tab in use signed in, but not forever: a session first
+    // signed in longer ago than the absolute cap is dropped on the next request
+    // (#351), so the page renders signed-out and the stored session is gone.
+    const old = { ...GOOGLE, signedInAt: Date.now() - (8 * 24 * 60 * 60 * 1000) };
+    const { status, location } = await as(old, '/settings');
+    expect(status).toBe(303); // bounced to sign-in
+    expect(location).toContain('/signin');
+    expect(await kvGet(keys.session('s'))).toBeNull(); // the stored session is gone
+
   });
 });
 
