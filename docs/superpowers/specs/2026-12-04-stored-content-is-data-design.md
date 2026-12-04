@@ -87,8 +87,9 @@ this is from security guides, noted here and to be noted in the PR:
 
 - [OWASP MCP Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/MCP_Security_Cheat_Sheet.html)
   — treat tool inputs as untrusted and tool outputs as untrusted content.
-- [OWASP MCP06:2025 — Prompt Injection via Contextual Payloads](https://owasp.org/www-project-mcp-top-10/2025/MCP06-2025–Prompt-InjectionviaContextual-Payloads)
-  — stored/contextual content is a named injection vector.
+- [OWASP MCP Top 10 (2025)](https://owasp.org/www-project-mcp-top-10/) — its
+  MCP06 entry, "Prompt Injection via Contextual Payloads," names stored/contextual
+  content as an injection vector.
 - [Microsoft — protecting against indirect injection in MCP](https://developer.microsoft.com/blog/protecting-against-indirect-injection-attacks-mcp/)
   and [Arcjet — defending MCP tool outputs](https://blog.arcjet.com/how-we-defend-mcp-tool-outputs-from-prompt-injection/)
   — a system-prompt rule to treat results as data helps but is not sufficient
