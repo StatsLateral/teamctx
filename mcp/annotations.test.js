@@ -57,6 +57,18 @@ describe('a writer is never marked read-only', () => {
     // anything that writes as read-only, and task_compile commits. The rule wins.
     expect(byName('task_compile').annotations.readOnlyHint).toBe(false);
   });
+
+  it.each(['ask', 'suggest_roles', 'propose_structure'])(
+    '%s is not read-only — it writes no data but spends the project AI budget',
+    (name) => {
+      // These are the one category the issue does not list. They must not drift
+      // into read-only, or a client would treat a metered, money-spending call as
+      // a safe no-confirm read (design decision #2).
+      const a = byName(name).annotations;
+      expect(a.readOnlyHint).toBe(false);
+      expect(a.destructiveHint).toBe(false);
+    },
+  );
 });
 
 describe('the irreversible tools are marked destructive', () => {
@@ -71,6 +83,14 @@ describe('the irreversible tools are marked destructive', () => {
     for (const name of ['contribute', 'task_output', 'task_add', 'task_done', 'task_reopen']) {
       expect(byName(name).annotations.destructiveHint, `${name}`).toBe(false);
     }
+  });
+
+  it('snapshot_approve is reversible and not a clean no-op: not destructive, not idempotent', () => {
+    // It repoints the current-approved snapshot (reversible by approving another)
+    // and throws on an already-approved id rather than no-op'ing.
+    const a = byName('snapshot_approve').annotations;
+    expect(a.destructiveHint).toBe(false);
+    expect(a.idempotentHint).toBe(false);
   });
 });
 

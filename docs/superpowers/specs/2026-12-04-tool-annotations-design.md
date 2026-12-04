@@ -81,14 +81,17 @@ each handler commits nothing before finalising. If you would rather treat
 "spends tokens but writes no data" as read-only, say so and I will flip these
 three.
 
-**3. `idempotentHint`.** Set it meaningfully only where it is clear:
+**3. `idempotentHint`.** Set it meaningfully only where a repeat with the same
+args reaches the same end state:
 idempotent — `task_done`, `task_reopen`, `task_assign`, `task_link`,
-`member_scope`, `member_rm`, `manager_remove`, `workstream_use`,
-`set_review_policy`, `config_set`, `task_compile`; not idempotent — `contribute`,
-`submit_contribution`, `task_output`, `task_add`, `task_submit`, `request_upload`,
-`snapshot_create`, `role_add`, `workstream_add`, `member_add`, `init`. Where a
-call's repeat-effect is genuinely unclear I will leave it `false` (the safe
-default) rather than guess.
+`role_assign`, `workstream_use`, `member_scope`, `member_external`, `member_rm`,
+`task_rm`, `manager_remove`, `set_review_policy`, `config_set`,
+`repair_manager_gate`, `task_compile`; not idempotent — everything else,
+including `snapshot_approve` (it throws on an already-approved snapshot rather
+than no-op'ing) and the creations/appends (`contribute`, `task_output`,
+`task_add`, `snapshot_create`, `role_add`, `workstream_add`, `member_add`,
+`init`, …). Where a call's repeat-effect is genuinely unclear it stays `false`
+(the safe default) rather than a guess.
 
 **4. Out of scope — the other two SDK hints.** The spec also has `openWorldHint`
 (touches external systems) and `annotations.title` (a human label). The issue

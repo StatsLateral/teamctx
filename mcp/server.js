@@ -746,19 +746,26 @@ const READ_ONLY_TOOLS = new Set([
 // the project's AI budget — a metered side effect — so they are deliberately not
 // marked read-only (a client should still be free to surface them).
 // Writes whose effect is hard to undo: a removal, a hand-over of control, or an
-// approval/rejection that applies or discards queued work.
+// approval/rejection that applies or discards queued work. The hint is
+// worst-case ("may be destructive"): review_reject is here because it can
+// archive a standalone contribution, even though rejecting a task submission
+// only sends feedback and leaves the task open — a false confirm is cheaper than
+// a missed one. snapshot_approve is not here: it only repoints the
+// current-approved snapshot, which is reversible by approving another; applying
+// a contribution (review_approve) is not.
 const DESTRUCTIVE_TOOLS = new Set([
   'task_rm', 'member_rm', 'manager_remove', 'manager_transfer',
   'review_approve', 'review_reject', 'snapshot_reject',
 ]);
 // Writes that reach a fixed end state — calling again with the same args changes
 // nothing more. Omitted where the repeat-effect is unclear (the safe default is
-// non-idempotent).
+// non-idempotent): snapshot_approve, for one, throws on an already-approved
+// snapshot rather than no-op'ing.
 const IDEMPOTENT_TOOLS = new Set([
   'task_done', 'task_reopen', 'task_assign', 'task_link', 'role_assign',
   'workstream_use', 'member_scope', 'member_external', 'member_rm', 'task_rm',
   'manager_remove', 'set_review_policy', 'config_set', 'repair_manager_gate',
-  'snapshot_approve', 'task_compile',
+  'task_compile',
 ]);
 
 export function annotationsFor(name) {
