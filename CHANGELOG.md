@@ -110,6 +110,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `docs/mcp.md` lists each tool (#346).
 
 ### Changed
+- **The sign-in page says who each way in is for.** The two buttons now read
+  "Continue with GitHub (For Team Managers)" and "Continue with Google (For Team
+  Members)", each with a one-line description and its own colour. The intro, the
+  "same address" note and the wrong-account hint are reworded in plain language,
+  and the page says where a team's files live and who can open the project.
 - **Node 22 or newer is required.** Node 20 reached end of life in April 2026, and
   several dependencies (the test runner, `jsdom`, the Gemini client) now need 22.
   `engines` is now `>=22`, CI tests Node 22 and 24, and `teamctx doctor` names the
