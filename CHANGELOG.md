@@ -92,6 +92,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every version oldest to newest with who changed it and when, who approved it,
   and the records it replaced or that replaced it. A record from before this
   reads as a single current version, never an error.
+- **Every MCP tool now says whether it reads or writes.** Each tool declares the
+  standard MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`),
+  so a connected client can tell the reads from the writes and decide when to ask
+  you to confirm before a change — the irreversible ones (deleting a task,
+  removing a member, transferring the manager role, approving or rejecting work)
+  are marked destructive. A test keeps a writer from ever being labelled a read,
+  and `docs/mcp.md` lists each tool (#346).
 
 ### Changed
 - **Node 22 or newer is required.** Node 20 reached end of life in April 2026, and

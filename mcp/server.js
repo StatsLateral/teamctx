@@ -727,6 +727,51 @@ export const TOOLS = [
   },
 ];
 
+// MCP tool annotations (#346). Tell a connected client which tools only read and
+// which change the project, so it can decide when to surface a call for the user
+// to confirm. SDK field names (readOnlyHint/destructiveHint/idempotentHint); the
+// spec calls them hints, not guarantees.
+//
+// Fail-safe default: a tool that is not listed read-only is treated as a write
+// (additive, reversible, non-idempotent), so a new tool left unclassified
+// over-warns rather than being advertised as a safe read.
+const READ_ONLY_TOOLS = new Set([
+  'get_context', 'list_workstreams', 'get_workstream', 'list_records', 'get_record',
+  'record_history', 'get_role_context', 'list_roles', 'list_snapshots', 'get_snapshot',
+  'get_current_snapshot', 'list_pending_reviews', 'my_brief', 'get_status',
+  'get_connect_url', 'get_config', 'get_stats', 'list_tasks', 'list_members',
+  'get_task', 'manager_list',
+]);
+// ask / suggest_roles / propose_structure write no project data, but each spends
+// the project's AI budget — a metered side effect — so they are deliberately not
+// marked read-only (a client should still be free to surface them).
+// Writes whose effect is hard to undo: a removal, a hand-over of control, or an
+// approval/rejection that applies or discards queued work.
+const DESTRUCTIVE_TOOLS = new Set([
+  'task_rm', 'member_rm', 'manager_remove', 'manager_transfer',
+  'review_approve', 'review_reject', 'snapshot_reject',
+]);
+// Writes that reach a fixed end state — calling again with the same args changes
+// nothing more. Omitted where the repeat-effect is unclear (the safe default is
+// non-idempotent).
+const IDEMPOTENT_TOOLS = new Set([
+  'task_done', 'task_reopen', 'task_assign', 'task_link', 'role_assign',
+  'workstream_use', 'member_scope', 'member_external', 'member_rm', 'task_rm',
+  'manager_remove', 'set_review_policy', 'config_set', 'repair_manager_gate',
+  'snapshot_approve', 'task_compile',
+]);
+
+export function annotationsFor(name) {
+  if (READ_ONLY_TOOLS.has(name)) return { readOnlyHint: true };
+  return {
+    readOnlyHint: false,
+    destructiveHint: DESTRUCTIVE_TOOLS.has(name),
+    idempotentHint: IDEMPOTENT_TOOLS.has(name),
+  };
+}
+
+for (const tool of TOOLS) tool.annotations = annotationsFor(tool.name);
+
 function textResult(value) {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   return { content: [{ type: 'text', text }] };
@@ -2330,6 +2375,8 @@ const AGENT_TOOL_DEFS = {
     },
   },
 };
+
+for (const def of Object.values(AGENT_TOOL_DEFS)) def.annotations = annotationsFor(def.name);
 
 /** What a caller is shown by `tools/list`. An agent sees only what it may call. */
 export function toolsFor(projectRoot) {
