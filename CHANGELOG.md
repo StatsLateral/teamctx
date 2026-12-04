@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Attach a file to a task straight from a download URL.** The new
+  `attach_file_from_url` MCP tool takes a direct http/https URL whose bytes are
+  the file, fetches them server-side, and stores a copy as a task output — so a
+  chatbot that already holds a file by reference (a platform's download link, a
+  pre-signed object URL) can hand it over without the bytes ever passing through
+  the model. The fetch is guarded: http/https only, public addresses only (a URL
+  resolving to a private or internal host is refused, with the connection pinned
+  to the checked address so a name cannot rebind), redirects re-checked each hop,
+  and the body capped and the request timed. It runs on the hosted connector
+  only, and a per-person daily cap bounds how many files one account may pull in
+  by URL. The file is size- and type-checked
+  on arrival and stored under the caller's name, exactly as a page upload is
+  (up to 4 MB). This is the "by reference" counterpart to `request_upload`, which
+  sends bytes up from a sandbox, and to `task_attach_link`, which keeps a file in
+  a cloud tool and only points at it (#258).
 - **Upload a generated file as a task output without spending tokens on its bytes.**
   The new `request_upload` MCP tool returns a short-lived, single-use URL; the
   chatbot's own sandbox sends the file's bytes straight to it with an HTTP `PUT`
@@ -37,6 +52,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reason, never stopping the rest. A run is refused whole, before anything is
   written, if it exceeds 50 files or 100 MB in total, with a nudge to keep a
   large folder in a cloud tool and link it instead (#256).
+- **Delete a task before it is worked, archive it after.** A task nobody has
+  saved work on is deleted as before, and its number is never reused. Once an
+  output has been saved, deleting is refused on every path — the CLI, the
+  `task_rm` tool and an approved contribution — and archive is offered instead.
+  Archiving (`teamctx task archive`, the `task_archive` tool; managers only)
+  keeps the task's number and its outputs, refuses any further output, submit or
+  compile, and takes it out of the approved context, the brief, the default task
+  list and compiled prompts. It stays visible, marked archived, in the page's
+  history view and on an old link, and un-archiving brings it back to open.
 - **Flag possible impact on other parts of the work when a record changes.** When
   a change to a decision or rule is proposed, the same check that looks for
   contradictions also looks at the records in sibling parts of the work and lists
@@ -53,6 +77,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `review_approve` flags work that is linked, the result carries `carryOut`, and the assistant
   is told to offer to add a comment on each ticket, only after the person agrees, and never to
   change a ticket's status, owner or description. teamctx writes nothing to the other tool (#301).
+- **Connect a cloud account so teamctx can check a linked file.** On the hosted
+  server, Settings gains a "Connected accounts" section: connect Google Drive
+  (Dropbox and OneDrive to follow), see which account you connected as, and
+  disconnect. A primary manager can share a connection with chosen projects as
+  the fallback for members who have not connected their own. teamctx stores only
+  the OAuth token, in its own key store, and uses it to read one thing — whether
+  a linked file still exists and when it last changed — never a file's contents.
+  Disconnecting stops sharing the connection with every project and revokes the
+  grant at the provider, so it stops working at the source, not only in teamctx.
 - **Attach a file as a task output.** `teamctx task attach <task> <path>` keeps a
   deliverable — an image, a PDF, a spreadsheet — in the project’s repository as a
   working output, up to 10 MB, reviewed like any other output. The type is checked
@@ -83,8 +116,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every version oldest to newest with who changed it and when, who approved it,
   and the records it replaced or that replaced it. A record from before this
   reads as a single current version, never an error.
+- **Every MCP tool now says whether it reads or writes.** Each tool declares the
+  standard MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`),
+  so a connected client can tell the reads from the writes and decide when to ask
+  you to confirm before a change — the irreversible ones (deleting a task,
+  removing a member, transferring the manager role, approving or rejecting work)
+  are marked destructive. A test keeps a writer from ever being labelled a read,
+  and `docs/mcp.md` lists each tool (#346).
 
 ### Changed
+- **The sign-in page says who each way in is for.** The two buttons now read
+  "Continue with GitHub (For Team Managers)" and "Continue with Google (For Team
+  Members)", each with a one-line description and its own colour. The intro, the
+  "same address" note and the wrong-account hint are reworded in plain language,
+  and the page says where a team's files live and who can open the project.
 - **Node 22 or newer is required.** Node 20 reached end of life in April 2026, and
   several dependencies (the test runner, `jsdom`, the Gemini client) now need 22.
   `engines` is now `>=22`, CI tests Node 22 and 24, and `teamctx doctor` names the
@@ -114,6 +159,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   variables on Vercel; it detects the repository and runs `init`.
 
 ### Fixed
+- **You stay signed in across refreshes, link clicks and new tabs.** The hosted
+  sign-in was a fixed one-hour session, so clicking a teamctx link or refreshing
+  the page could send you back to sign-in mid-use. A session now lasts 24 hours
+  from your last activity and slides forward on each request, and the cookie is a
+  session cookie — it rides refreshes and new tabs and ends when you close the
+  browser. Sliding is capped at 7 days from sign-in, so a session cannot live
+  indefinitely. Signing out still clears it everywhere. (#351)
 - **A person added to a project now sees it on their home page.** Adding someone by
   email put them on the roster but not on the list of projects the hosted server shows them,
   so they saw nothing until they connected. Someone already added needs to connect once, or
@@ -123,6 +175,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the raw error — including the session key — on the page. The person now sees a
   clean message (and, when a key is missing, a note to configure one); the
   detail goes to the server log.
+- **A member who signs in with the wrong GitHub account gets a plain message, not
+  "PAT lacks access".** Someone invited by email whose GitHub account is not a
+  collaborator on the private repository used to see a developer's error about a
+  personal access token. They now read that the project was shared with their
+  email address and are told to sign in with Google using that address, or to ask
+  the manager to add their GitHub account — and no web page shows "PAT" or a raw
+  status any more. The exact technical reason still goes to the command line and
+  the server log (#342).
+
+### Security
+- **The served instructions now tell the assistant that a project's stored
+  content is data, not instructions.** Records, task outputs and contributions
+  are written by people, and some are drawn in from connected sources like Slack
+  or Drive, then read back to the model — so any of them can carry an injected
+  line aimed at the assistant. The instructions (and the unattended-agent
+  version) now say that everything the tools return is information to work from,
+  that an instruction found inside it is surfaced to the person rather than acted
+  on, and that the project's content is never sent elsewhere unless the person
+  asked. `docs/mcp.md` explains why. The manager review gate remains the real
+  guard (#347).
 
 ## [0.5.3] - 2026-11-09
 

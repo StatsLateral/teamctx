@@ -7,6 +7,12 @@ import { providerFromEnv, oauthConfigStatus, GITHUB_SCOPES, OAuthCallbackError, 
 import { kvGet, kvSet, kvTake, kvDelete, keys, TTL, isPersistent, secretsConfigured } from '../src/oauth/kv.js';
 import { liveProjects } from '../src/oauth/live-projects.js';
 import { googleAuthorizeUrl, googleUserFromCode } from '../src/oauth/google.js';
+import { connectAuthorizeUrl, exchangeConnectCode, revokeConnectToken } from '../src/oauth/connector-google.js';
+import {
+  writeConnection, connectionsFor, readConnection,
+  shareConnection, unshareConnection, connectorSharesBy,
+  disconnectConnection, CONNECTOR_PROVIDERS,
+} from '../src/oauth/connectors.js';
 import { projectKeyDecision } from '../src/oauth/project-key-decision.js';
 import { managersOf } from '../src/managers.js';
 import { matchesActor, managerKeys } from '../src/review.js';
@@ -312,6 +318,29 @@ app.get('/oauth/google/callback', async (req, res) => {
   // Settings-page sign-in carries its own pending record, the same way the
   // GitHub callback tells the two flows apart. Same redirect URI as the connector
   // flow, so no second Google client has to be registered.
+  // Connecting a cloud account (e.g. Google Drive) reuses this same callback,
+  // told apart by its own pending record. Unlike sign-in, it keeps the token —
+  // encrypted, against the person's email — so a hosted file read can use it.
+  const connectPending = await kvTake(keys.pending(`connect-google:${state}`));
+  if (connectPending) {
+    if (error) return res.redirect(303, `/settings?error=${encodeURIComponent(`Google returned: ${error}`)}`);
+    if (!bindMatches(connectPending, readBindCookie(req))) {
+      return res.status(400).send(errorPage('This connection was started in another browser. Start it again from the settings page.'));
+    }
+    try {
+      const tokens = await exchangeConnectCode({
+        code: code ? String(code) : null,
+        clientId: provider.googleClientId,
+        clientSecret: provider.googleClientSecret,
+        redirectUri: provider.googleCallbackUrl,
+      });
+      await writeConnection({ email: connectPending.email, provider: connectPending.provider || 'gdrive', ...tokens });
+      return res.redirect(303, `/settings?connected=${encodeURIComponent(connectPending.provider || 'gdrive')}`);
+    } catch (e) {
+      return res.redirect(303, `/settings?error=${encodeURIComponent(e.message)}`);
+    }
+  }
+
   const settingsPending = await kvTake(keys.pending(`settings-google:${state}`));
   if (settingsPending) {
     if (error) return res.status(400).send(errorPage(`Google returned: ${error}`));
@@ -330,9 +359,12 @@ app.get('/oauth/google/callback', async (req, res) => {
       const sid = randomBytes(24).toString('base64url');
       await kvSet(keys.session(sid), {
         id: null, login: null, name: googleUser.name, email: googleUser.email, token: null, source: 'google',
+        signedInAt: Date.now(),
       }, { ttlSeconds: TTL.session });
+      // A session cookie, with no Max-Age: it survives refreshes, link clicks
+      // and new tabs (the reported bug), and the browser drops it on quit (#351).
       res.setHeader('Set-Cookie',
-        `teamctx_sid=${sid}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${TTL.session}`);
+        `teamctx_sid=${sid}; HttpOnly; Secure; SameSite=Lax; Path=/`);
       return res.redirect(303, settingsPending.returnTo || '/settings');
     } catch (e) {
       return signInFailed(res, e);
@@ -376,9 +408,11 @@ app.get('/oauth/github/callback', async (req, res) => {
         await linkGithubIdentity({ email: githubUser.email, githubId: githubUser.id });
       } catch { /* best effort — never block a sign-in on it */ }
       const sid = randomBytes(24).toString('base64url');
-      await kvSet(keys.session(sid), githubUser, { ttlSeconds: TTL.session });
+      await kvSet(keys.session(sid), { ...githubUser, signedInAt: Date.now() }, { ttlSeconds: TTL.session });
+      // A session cookie, with no Max-Age: it survives refreshes, link clicks
+      // and new tabs (the reported bug), and the browser drops it on quit (#351).
       res.setHeader('Set-Cookie',
-        `teamctx_sid=${sid}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${TTL.session}`);
+        `teamctx_sid=${sid}; HttpOnly; Secure; SameSite=Lax; Path=/`);
       return res.redirect(303, settingsPending.returnTo || '/settings');
     } catch (e) {
       return signInFailed(res, e);
@@ -474,10 +508,32 @@ function readSessionId(req) {
   return match ? match[1] : null;
 }
 
+/**
+ * How long to slide a session's expiry to on a request, in seconds — or null if
+ * it has passed its absolute cap and the person should be signed out (#351).
+ *
+ * Sliding keeps a tab in use signed in: each request pushes expiry forward by
+ * TTL.session (24h). The absolute cap bounds how long that can go on from first
+ * sign-in, so the session — and the GitHub token it carries — cannot be kept
+ * alive forever. A session stored before this change has no stamp and slides
+ * without a cap rather than signing the person out; it gains one on next sign-in.
+ */
+export function sessionSlideTtl(signedInAt, now = Date.now()) {
+  if (typeof signedInAt !== 'number') return TTL.session;
+  const deadline = signedInAt + TTL.sessionAbsolute * 1000;
+  if (now >= deadline) return null;
+  return Math.min(TTL.session, Math.ceil((deadline - now) / 1000));
+}
+
 async function currentUser(req) {
   const sid = readSessionId(req);
   if (!sid) return null;
-  return await kvGet(keys.session(sid));
+  const session = await kvGet(keys.session(sid));
+  if (!session) return null;
+  const ttl = sessionSlideTtl(session.signedInAt);
+  if (ttl === null) { await kvDelete(keys.session(sid)); return null; }
+  await kvSet(keys.session(sid), session, { ttlSeconds: ttl });
+  return session;
 }
 
 app.get('/settings', async (req, res) => {
@@ -536,9 +592,23 @@ async function renderSettings(req, res, user, { newAgent = null } = {}) {
       return (await kvGet(keys.projectInstallation(o, r)))?.installationId ? slug : null;
     }))).filter(Boolean).sort()
     : [];
+  // A person's connected cloud accounts, with the account each was granted by.
+  // Reading the token record to label it is fine — it is the person's own.
+  const sharedConns = user.email ? await connectorSharesBy(user.email) : [];
+  const connectors = user.email
+    ? await Promise.all((await connectionsFor(user.email)).map(async p => ({
+        provider: p,
+        account: (await readConnection({ email: user.email, provider: p }))?.account || null,
+        // Which projects this connection is shared with — the person's own
+        // per-project choice, shown so they can take any of them back.
+        shares: sharedConns.filter(s => s.provider === p).map(s => s.slug).sort(),
+      })))
+    : [];
   if (newAgent) res.setHeader('Cache-Control', 'no-store');
   res.send(settingsPage({
-    user, hasKey: !!existing, shared, lent, repos, agents, newAgent, slack, appConfigured, installed,
+    user, hasKey: !!existing, shared, lent, repos, agents, newAgent, slack, appConfigured, installed, connectors,
+    connected: req.query.connected ? String(req.query.connected) : null,
+    disconnected: req.query.disconnected ? String(req.query.disconnected) : null,
     secretsMissing: isPersistent() && !secretsConfigured(),
     saved: req.query.saved === '1',
     rotated: req.query.rotated ? String(req.query.rotated).split(',').filter(Boolean) : [],
@@ -671,6 +741,91 @@ app.get('/settings/signin/google', async (req, res) => {
     redirectUri: provider.googleCallbackUrl,
     state,
   }));
+});
+
+/**
+ * Start connecting a cloud account (Google Drive) from the settings page. The
+ * grant is per person, global, and used across every project they are on; the
+ * callback is the shared Google one, so no second redirect URI is registered.
+ */
+app.get('/settings/connect/gdrive', async (req, res) => {
+  const user = await currentUser(req);
+  if (!user) return signInFor(res, '/settings');
+  if (!user.email) {
+    return res.redirect(303, `/settings?error=${encodeURIComponent('Connecting an account needs a verified email on your sign-in.')}`);
+  }
+  if (!provider?.googleClientId) {
+    return res.status(503).send(errorPage('Google is not configured on this deployment.'));
+  }
+  const state = randomBytes(18).toString('base64url');
+  const bind = randomBytes(18).toString('base64url');
+  await kvSet(
+    keys.pending(`connect-google:${state}`),
+    { kind: 'connect', provider: 'gdrive', email: user.email, bindHash: tokenHash(bind) },
+    { ttlSeconds: TTL.pending },
+  );
+  setBindCookie(res, bind);
+  res.redirect(connectAuthorizeUrl({
+    clientId: provider.googleClientId,
+    redirectUri: provider.googleCallbackUrl,
+    state,
+  }));
+});
+
+/**
+ * Disconnect a cloud account: stop sharing it with every project, clear the
+ * stored token, and revoke the grant at the provider so it does not stay live.
+ */
+app.post('/settings/disconnect', async (req, res) => {
+  const user = await currentUser(req);
+  if (!user) return signInFor(res, '/settings');
+  const prov = String(req.body?.provider || '');
+  if (!user.email) return res.redirect(303, '/settings');
+  // Only a provider this deployment knows: a stray or forged value must touch
+  // nothing, and never reach the revoke call below.
+  if (!CONNECTOR_PROVIDERS.includes(prov)) {
+    return res.redirect(303, `/settings?error=${encodeURIComponent('Unknown account type to disconnect.')}`);
+  }
+  const { connection } = await disconnectConnection({ email: user.email, provider: prov });
+  // Revoke at Google so the grant teamctx held stops working at the source, not
+  // only in our store. Best-effort: the local disconnect has already happened and
+  // stands whatever Google answers. Revoking the refresh token drops the whole
+  // grant; fall back to the access token if that is all there is.
+  const token = connection?.refreshToken || connection?.accessToken || null;
+  if (prov === 'gdrive' && token) await revokeConnectToken({ token });
+  res.redirect(303, `/settings?disconnected=${encodeURIComponent(prov)}`);
+});
+
+/** Share a connected cloud account with a project, as its fallback file reader. */
+app.post('/settings/connect/share', async (req, res) => {
+  const user = await currentUser(req);
+  if (!user) return res.redirect(303, '/settings');
+  if (!user.email) return backToSettings(res, 'Sharing a connection needs a verified email on your sign-in.');
+  const prov = String(req.body?.provider || '');
+  const ref = parseRepoRef(req.body?.project);
+  if (!prov) return backToSettings(res, 'Pick which connection to share.');
+  if (!ref) return backToSettings(res, 'Pick a project first.');
+  // Must actually hold the connection to share it.
+  if (!(await readConnection({ email: user.email, provider: prov }))) {
+    return backToSettings(res, 'Connect that account before sharing it.');
+  }
+  // The same gate as sharing an AI key with a project: you must be able to add to it.
+  const allowed = await mayAddProjectKey(user, ref);
+  if (!allowed.ok) return backToSettings(res, allowed.why);
+  await shareConnection({ owner: ref.owner, repo: ref.repo, email: user.email, provider: prov });
+  backToSettings(res);
+});
+
+/** Stop sharing a connected cloud account with a project. */
+app.post('/settings/connect/unshare', async (req, res) => {
+  const user = await currentUser(req);
+  if (!user) return res.redirect(303, '/settings');
+  const prov = String(req.body?.provider || '');
+  const ref = parseRepoRef(req.body?.project);
+  if (user.email && prov && ref) {
+    await unshareConnection({ owner: ref.owner, repo: ref.repo, email: user.email, provider: prov });
+  }
+  backToSettings(res);
 });
 
 /** Starts the GitHub login. Only reached by clicking Sign in. */

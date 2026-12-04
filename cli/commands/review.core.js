@@ -302,9 +302,19 @@ export async function approveReview({ id, replaces, tasks, askAboutTasks = false
   if (tasks === 'leave_out') item = { ...item, operations: (item.operations || []).filter(o => o?.type !== 'addTask') };
   // Check before acquiring the key lock: an unresolved conflict must not even
   // backfill existing records, let alone apply or delete the queued proposal.
+  // A removeTask on a task that already has saved work is refused here, where
+  // the change is applied — archive is the way to retire it (#320). Only the
+  // ids an operation would remove are checked, so this costs nothing on an
+  // ordinary approval.
+  const pickedUp = new Set((item.operations || [])
+    .filter(o => o?.type === 'removeTask')
+    .map(o => o.id)
+    // Fail closed: if a task's outputs can't be read, treat it as worked so the
+    // removal is refused — a delete we can't verify must not slip through (#320).
+    .filter(id => { try { return listOutputs(id, teamctxDir).length > 0; } catch { return true; } }));
   const resolvedItem = resolveContradictions(item, { replaces, config, teamctxDir });
   if (item.contradictions?.length) {
-    const preview = applyQueueItem(readTree(targetId, teamctxDir), resolvedItem, { nextKey: config.nextKey, workstreamNumber: workstreamNumber(config, targetId) });
+    const preview = applyQueueItem(readTree(targetId, teamctxDir), resolvedItem, { nextKey: config.nextKey, workstreamNumber: workstreamNumber(config, targetId), pickedUp });
     assertConflictApplied(resolvedItem, preview.dropped);
   }
   // Who approved a record travels with it, not only with the commit.
@@ -313,13 +323,16 @@ export async function approveReview({ id, replaces, tasks, askAboutTasks = false
   const applyDropped = [];
   const updated = withCounters(teamctxDir, current => {
     item = resolveContradictions(item, { replaces, config: current, teamctxDir });
-    const { tree: applied, nextKey, dropped } = applyQueueItem(readTree(targetId, teamctxDir), item, { nextKey: current.nextKey, workstreamNumber: workstreamNumber(current, targetId) });
+    const { tree: applied, nextKey, dropped } = applyQueueItem(readTree(targetId, teamctxDir), item, { nextKey: current.nextKey, workstreamNumber: workstreamNumber(current, targetId), pickedUp });
     assertConflictApplied(item, dropped);
     applyDropped.push(...dropped);
     const tree = {
       ...applied,
       // Closed in the same write, so nothing rendered from it shows the task open.
-      ...(item.forTask ? { tasks: (applied.tasks || []).map(t => (t.id === item.forTask && t.status !== 'done' ? withStatus(t, 'done', { key: approvedBy.key, name: approvedBy.name }, approvedBy.at) : t)) } : {}),
+      // An archived task is out of the plan and cannot be completed (#320), so
+      // approving a submission left waiting on it attaches the output but never
+      // flips it back to done or clears the archived stamp.
+      ...(item.forTask ? { tasks: (applied.tasks || []).map(t => (t.id === item.forTask && t.status !== 'done' && t.status !== 'archived' ? withStatus(t, 'done', { key: approvedBy.key, name: approvedBy.name }, approvedBy.at) : t)) } : {}),
       records: (applied.records || []).map(r => ((r.sourceContributionIds || []).includes(item.id) ? { ...r, approvedBy } : r)),
     };
     writeConfig({ ...current, nextKey }, teamctxDir);

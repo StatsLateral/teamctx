@@ -126,6 +126,12 @@ button.ghost{background:transparent;border-color:transparent;color:var(--soft)}
 button.ghost:hover:not(:disabled){color:var(--ink);background:var(--line)}
 /* A way in that is shut stays on the page, greyed, with the reason under it. */
 .btn.off{background:var(--grey-soft);color:var(--faint);cursor:not-allowed;border-color:var(--line)}
+/* The two ways in are two different people, so they get two different colours. */
+.card.role-manager{background:var(--accent-soft);border-left:4px solid var(--accent)}
+.card.role-member{background:var(--indigo-soft);border-left:4px solid var(--indigo)}
+.btn.role-manager{background:var(--accent);color:var(--paper);border-color:var(--accent)}
+.btn.role-member{background:var(--indigo);color:var(--paper);border-color:var(--indigo)}
+.btn.role-manager:hover,.btn.role-member:hover{filter:brightness(1.08)}
 button.link{background:none;border:0;padding:0;margin:0;color:var(--faint);
   font-size:.85rem;text-decoration:underline;cursor:pointer}
 .actions{display:flex;align-items:center;gap:.9rem;margin-top:1.6rem;flex-wrap:wrap}
