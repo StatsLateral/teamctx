@@ -30,6 +30,7 @@ export const SECRET_PREFIXES = [
   'teamctx:ghcred:project:', // a GitHub credential a project lends
   'teamctx:slack:project:',  // a Slack incoming-webhook URL
   'teamctx:upload:',         // one-shot file-upload tickets (carry a GitHub token)
+  'teamctx:connector:token:',// a per-user cloud-connector OAuth token
   'oauth:token:',            // access-token payloads (carry the GitHub token)
   'oauth:refresh:',          // refresh-token payloads
   'oauth:code:',             // authorization-code records (the GitHub branch carries the token)
@@ -517,6 +518,25 @@ export const keys = {
   slackWebhook: (owner, repo) => `teamctx:slack:project:${slug(owner, repo)}`,
   /** Projects this address has set a Slack webhook on, so the page can list them. */
   slackSetBy: email => `teamctx:slack:set-by:${String(email).toLowerCase()}`,
+  /**
+   * A person's cloud-connector OAuth token (Google Drive, Dropbox, M365), by
+   * verified email and provider: `{ provider, accessToken, refreshToken,
+   * expiresAt, account, connectedAt }`. A credential, so it is encrypted at rest
+   * and lives here — never in the repository or `.env.local`. The primary
+   * manager's is a project's fallback reader; see connectors.js. Long-lived.
+   */
+  connectorToken: (email, provider) => `teamctx:connector:token:${String(email).toLowerCase()}:${provider}`,
+  /** Which providers one person has connected, for the settings page (not a secret). */
+  connectorIndex: email => `teamctx:connector:index:${String(email).toLowerCase()}`,
+  /**
+   * Which people shared which connection with a project: `{ shares: { <email>:
+   * [provider, …] } }`. A pointer, never a token — the credential stays in the
+   * owner's `connectorToken` and is read from there. Only the primary manager's
+   * share is used as a project's fallback reader; see connectors.js. Not a secret.
+   */
+  projectConnectors: (owner, repo) => `teamctx:connector:project-shares:${slug(owner, repo)}`,
+  /** The projects one person shared a connection with, for the settings page (not a secret). */
+  connectorsSharedBy: email => `teamctx:connector:shared-by:${String(email).toLowerCase()}`,
   /** Browser session for the settings page. 1 hour. */
   session: sid => `teamctx:session:${sid}`,
   /**
@@ -537,5 +557,12 @@ export const TTL = {
   // use never expires, but one left unused for 30 days does. Shorter than the
   // old 90 days to narrow the window a stolen refresh token is useful for.
   refreshToken: 30 * 24 * 60 * 60,
-  session: 60 * 60,
+  // 24-hour idle, sliding: each request pushes the stored session's expiry
+  // forward (see currentUser in api/oauth-server.js), so a tab in use stays
+  // signed in; idle for 24 hours it lapses. The cookie is a session cookie, so
+  // closing the browser ends it sooner. Capped by sessionAbsolute (#351).
+  session: 24 * 60 * 60,
+  // The most sliding can keep a session — and the GitHub token it carries —
+  // alive from first sign-in, however active. Bounds a stolen cookie's window.
+  sessionAbsolute: 7 * 24 * 60 * 60,
 };
