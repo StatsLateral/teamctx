@@ -248,6 +248,7 @@ What lives in KV, and for how long:
 | `oauth:code:<code>` | authorization code + GitHub token | 10 min, one-shot |
 | `oauth:token:<token>` | GitHub token + profile | 1 hour |
 | `oauth:refresh:<token>` | same, rotated on use | 90 days |
+| `teamctx:session:<sid>` | web sign-in (GitHub token + profile) | 24h idle, sliding; 7-day cap from sign-in |
 | `teamctx:aikey:<githubUserId>` | AI provider key | none |
 
 The GitHub token never reaches the client, and never appears in a URL.
