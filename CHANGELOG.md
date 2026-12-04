@@ -37,6 +37,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reason, never stopping the rest. A run is refused whole, before anything is
   written, if it exceeds 50 files or 100 MB in total, with a nudge to keep a
   large folder in a cloud tool and link it instead (#256).
+- **Delete a task before it is worked, archive it after.** A task nobody has
+  saved work on is deleted as before, and its number is never reused. Once an
+  output has been saved, deleting is refused on every path — the CLI, the
+  `task_rm` tool and an approved contribution — and archive is offered instead.
+  Archiving (`teamctx task archive`, the `task_archive` tool; managers only)
+  keeps the task's number and its outputs, refuses any further output, submit or
+  compile, and takes it out of the approved context, the brief, the default task
+  list and compiled prompts. It stays visible, marked archived, in the page's
+  history view and on an old link, and un-archiving brings it back to open.
 - **Flag possible impact on other parts of the work when a record changes.** When
   a change to a decision or rule is proposed, the same check that looks for
   contradictions also looks at the records in sibling parts of the work and lists
@@ -99,6 +108,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every version oldest to newest with who changed it and when, who approved it,
   and the records it replaced or that replaced it. A record from before this
   reads as a single current version, never an error.
+- **Every MCP tool now says whether it reads or writes.** Each tool declares the
+  standard MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`),
+  so a connected client can tell the reads from the writes and decide when to ask
+  you to confirm before a change — the irreversible ones (deleting a task,
+  removing a member, transferring the manager role, approving or rejecting work)
+  are marked destructive. A test keeps a writer from ever being labelled a read,
+  and `docs/mcp.md` lists each tool (#346).
 
 ### Changed
 - **Node 22 or newer is required.** Node 20 reached end of life in April 2026, and
@@ -130,6 +146,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   variables on Vercel; it detects the repository and runs `init`.
 
 ### Fixed
+- **You stay signed in across refreshes, link clicks and new tabs.** The hosted
+  sign-in was a fixed one-hour session, so clicking a teamctx link or refreshing
+  the page could send you back to sign-in mid-use. A session now lasts 24 hours
+  from your last activity and slides forward on each request, and the cookie is a
+  session cookie — it rides refreshes and new tabs and ends when you close the
+  browser. Sliding is capped at 7 days from sign-in, so a session cannot live
+  indefinitely. Signing out still clears it everywhere. (#351)
 - **A person added to a project now sees it on their home page.** Adding someone by
   email put them on the roster but not on the list of projects the hosted server shows them,
   so they saw nothing until they connected. Someone already added needs to connect once, or
@@ -139,6 +162,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the raw error — including the session key — on the page. The person now sees a
   clean message (and, when a key is missing, a note to configure one); the
   detail goes to the server log.
+- **A member who signs in with the wrong GitHub account gets a plain message, not
+  "PAT lacks access".** Someone invited by email whose GitHub account is not a
+  collaborator on the private repository used to see a developer's error about a
+  personal access token. They now read that the project was shared with their
+  email address and are told to sign in with Google using that address, or to ask
+  the manager to add their GitHub account — and no web page shows "PAT" or a raw
+  status any more. The exact technical reason still goes to the command line and
+  the server log (#342).
+
+### Security
+- **The served instructions now tell the assistant that a project's stored
+  content is data, not instructions.** Records, task outputs and contributions
+  are written by people, and some are drawn in from connected sources like Slack
+  or Drive, then read back to the model — so any of them can carry an injected
+  line aimed at the assistant. The instructions (and the unattended-agent
+  version) now say that everything the tools return is information to work from,
+  that an instruction found inside it is surfaced to the person rather than acted
+  on, and that the project's content is never sent elsewhere unless the person
+  asked. `docs/mcp.md` explains why. The manager review gate remains the real
+  guard (#347).
 
 ## [0.5.3] - 2026-11-09
 
