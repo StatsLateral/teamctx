@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { slugifyProjectName, listUserOrgs, createRepo, suggestAvailableName, listPushableRepos } from './github.js';
+import { slugifyProjectName, listUserOrgs, createRepo, suggestAvailableName, listPushableRepos, GithubSession } from './github.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -173,5 +173,21 @@ describe('listing projects to pick from', () => {
   it('survives a network error the same way', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
     expect(await listPushableRepos('t')).toEqual([]);
+  });
+});
+
+describe('a 404 on the repo is marked for the web layer', () => {
+  it('carries a code and status, and keeps its technical message for the CLI and logs', async () => {
+    // A private repo the token cannot see reads as 404 (GitHub never confirms it
+    // exists). The adapter keeps its developer wording but marks the error so the
+    // hosted view can show plain copy without matching the prose. See #342.
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, text: async () => '', json: async () => ({}) })));
+    const session = new GithubSession({ owner: 'acme', repo: 'ledger', ghToken: 't' });
+    const err = await session.prefetch().catch(e => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.code).toBe('GITHUB_REPO_404');
+    expect(err.status).toBe(404);
+    expect(err.message).toContain('acme/ledger not found');
+    expect(err.message).toContain('PAT'); // the technical detail stays for the CLI
   });
 });

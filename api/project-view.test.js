@@ -9,7 +9,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import http from 'http';
 import { JSDOM } from 'jsdom';
 
-const repo = vi.hoisted(() => ({ files: new Map(), prefetchError: null, gone: new Set(), unknown: new Set(), moved: new Map() }));
+const repo = vi.hoisted(() => ({ files: new Map(), prefetchError: null, prefetchErrorCode: null, gone: new Set(), unknown: new Set(), moved: new Map() }));
 
 vi.mock('../src/adapters/github.js', async (orig) => ({
   ...(await orig()),
@@ -22,7 +22,12 @@ vi.mock('../src/adapters/github.js', async (orig) => ({
       repo.usedToken = ghToken;
     }
 
-    async prefetch() { if (repo.prefetchError) throw new Error(repo.prefetchError); }
+    async prefetch() {
+      if (!repo.prefetchError) return;
+      const e = new Error(repo.prefetchError);
+      if (repo.prefetchErrorCode) e.code = repo.prefetchErrorCode;
+      throw e;
+    }
 
     read(p) { return repo.files.has(p) ? { content: repo.files.get(p) } : null; }
 
@@ -100,6 +105,7 @@ function project() {
     })],
   ]);
   repo.prefetchError = null;
+  repo.prefetchErrorCode = null;
 }
 
 /**
@@ -281,6 +287,48 @@ describe('getting there', () => {
     const { body } = await visit('/project/acme/ledger', MANAGER);
     expect(body).toMatch(/Sign out/);
     expect(body).not.toMatch(/href="\/signin"/);
+  });
+
+  describe('a GitHub sign-in that cannot see a private repo (a 404) — #342', () => {
+    // The adapter marks a repo 404 with this code; the view maps it to plain copy
+    // and never shows "PAT" or the raw status on a web page.
+    const asRepo404 = () => {
+      repo.prefetchError = 'github: repo acme/ledger not found (or PAT lacks access)';
+      repo.prefetchErrorCode = 'GITHUB_REPO_404';
+    };
+
+    it('never confirms the repo exists, even when the project lends access', async () => {
+      // GitHub 404s (not 403s) so a stranger who guesses owner/repo learns
+      // nothing. The message must hold that line: a lent credential proves the
+      // repo is real, but saying so would confirm it, so the copy stays
+      // conditional either way and never claims "shared with your email".
+      await lend();
+      asRepo404();
+      const { status, body } = await visit('/project/acme/ledger', MANAGER);
+      expect(status).toBe(403);
+      expect(body).toMatch(/If you were invited by email, sign in with Google/);
+      expect(body).not.toMatch(/shared with your email/);
+      expect(body).not.toContain('PAT');
+      expect(body).not.toMatch(/could not be read: github:/);
+    });
+
+    it('gives the same conditional copy when the project has lent no access', async () => {
+      asRepo404(); // no lend()
+      const { status, body } = await visit('/project/acme/ledger', MANAGER);
+      expect(status).toBe(403);
+      expect(body).toMatch(/If you were invited by email, sign in with Google/);
+      expect(body).not.toContain('PAT');
+    });
+
+    it('gives a Google sign-in the lent-credential message, not the GitHub-account copy', async () => {
+      await lend(); // so a Google sign-in gets as far as reading, then the lent token 404s
+      asRepo404();
+      const { status, body } = await visit('/project/acme/ledger', MEMBER_GOOGLE);
+      expect(status).toBe(403);
+      expect(body).toMatch(/the GitHub access its manager lent/);
+      expect(body).not.toMatch(/your GitHub account/);
+      expect(body).not.toContain('PAT');
+    });
   });
 
   describe('when GitHub rejects the credential itself', () => {
@@ -1594,6 +1642,37 @@ describe('the project page is one page', () => {
     });
   });
 
+  describe('an archived task (#320)', () => {
+    beforeEach(() => {
+      repo.files.set('.teamctx/workstreams/tech.json', JSON.stringify({
+        id: 'tech', name: 'Tech', records: [],
+        tasks: [
+          { id: 'migrate-db', key: '2.1', title: 'Migrate', owner: 'Dev', status: 'open' },
+          { id: 'retired', key: '2.2', title: 'Retired work', owner: 'Dev', status: 'archived', archivedAt: '2026-11-17' },
+        ],
+      }));
+    });
+
+    it('is out of the open list, offered under history and counted as archived', async () => {
+      const { body } = await visit('/project/acme/ledger?ws=tech', MANAGER);
+      expect(onPage(body)).not.toContain('Retired work');
+      expect(body).toContain('Show history (0 done, 1 archived)');
+    });
+
+    it('shows in the history view, marked archived', async () => {
+      const { body } = await visit('/project/acme/ledger?ws=tech&history=1', MANAGER);
+      expect(body).toMatch(/class="item trow archived" id="t-retired"/);
+      expect(body).toContain('class="tarchived">archived<');
+      expect(body).toContain('data-archived="1"');
+    });
+
+    it('still opens from an old link without the history view', async () => {
+      const { body } = await visit('/project/acme/ledger?ws=tech&item=retired', MANAGER);
+      expect(body).toMatch(/id="t-retired"/);
+      expect(body).toContain('Retired work');
+    });
+  });
+
   describe('when there is nothing to show', () => {
     it('says so plainly when there is no work yet', async () => {
       repo.files.set('.teamctx/config.json', JSON.stringify({ ...CONFIG, workstreams: [], members: [] }));
@@ -2245,7 +2324,7 @@ describe('working outputs on a task', () => {
       await lend();
       const d = await drawerFor(MEMBER_GOOGLE);
       expect(d.$('#d-work-wrap').hidden).toBe(false);
-      const items = d.all('#d-work details');
+      const items = d.all('#d-work > details');
       expect(items.map(i => i.querySelector('summary').firstChild.textContent)).toEqual(['Third <b>draft</b>', 'Second draft', 'First draft']);
       expect(items.map(i => i.open)).toEqual([true, false, false]);
       expect(items[0].querySelector('.wbody').textContent).toBe('Line one\n\n<script>alert(1)</script> & more');
@@ -2253,6 +2332,13 @@ describe('working outputs on a task', () => {
       expect(items[0].textContent).toContain('Notes: Mind the tone');
       expect(items[0].textContent).toContain('Asked: Make it warmer');
       expect(items[0].querySelector('.wstate').textContent).toBe('you · 2026-10-12 · working');
+      // The second draft is a new version of the first, so the drawer shows the
+      // lineage and a line diff of what changed (#253). The third is based on
+      // nothing, so it has none.
+      expect(items[1].textContent).toContain('New version of');
+      expect(items[1].querySelector('.diffbody').textContent).toContain('- Page text v1');
+      expect(items[1].querySelector('.diffbody').textContent).toContain('+ Page text v2');
+      expect(items[0].querySelector('.diff')).toBe(null);
     });
 
     it('says an output is waiting for the manager, and shows why one was turned down', async () => {
@@ -2260,7 +2346,7 @@ describe('working outputs on a task', () => {
       repo.files.set('.teamctx/rejected/q-0.json', JSON.stringify({ id: 'q-0', forTask: 'pricing-page', outputs: ['o1'], reason: 'Shorten the opening', rejectedAt: '2026-10-10T12:00:00Z', status: 'rejected' }));
       await lend();
       const d = await drawerFor(MEMBER_GOOGLE);
-      const [second, first] = d.all('#d-work details');
+      const [second, first] = d.all('#d-work > details');
       expect(second.querySelector('.wstate').textContent).toMatch(/waiting for the manager$/);
       expect(first.classList.contains('turned')).toBe(true);
       expect(first.textContent).toContain('Feedback: Shorten the opening');

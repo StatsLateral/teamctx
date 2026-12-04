@@ -136,6 +136,9 @@ h1{font-size:28px;line-height:1.25;margin:0 0 .35rem}
 .trow .clip{color:var(--faint);font-size:12px;white-space:nowrap}
 .trow.done .ttl{text-decoration:line-through}
 .trow.done{opacity:.55}
+/* Archived is dimmed like done but not struck through — it is retired, not finished (#320). */
+.trow.archived{opacity:.55}
+.tarchived{display:inline-block;margin-right:8px;font-family:var(--font-mono);font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--faint);border:1px solid var(--line);border-radius:4px;padding:0 5px;vertical-align:middle}
 .item.marked{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
 .hist{margin:.5rem 0 0;font-size:12.5px}
 .hist a{color:var(--soft);text-decoration:underline}
@@ -155,6 +158,14 @@ h1{font-size:28px;line-height:1.25;margin:0 0 .35rem}
 .out .obody{white-space:pre-wrap;line-height:1.5;margin:0;overflow-wrap:anywhere}
 .out .onote{font-size:12px;color:var(--muted, #666);margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .out .onote.hash{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px}
+.lineage{font-size:12px;color:var(--muted, #666);font-style:italic;margin:6px 0 0}
+.difnote{font-size:12px;color:var(--muted, #666);margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+details.diff{margin:6px 0 0}
+details.diff>summary{font-size:12px;color:var(--link, #1a56db);cursor:pointer}
+.diffbody{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 0;padding:6px 8px;border:1px solid var(--line, #ddd);border-radius:5px;background:var(--card, #fafafa)}
+.diffbody .add{color:var(--green, #2a7)}
+.diffbody .del{color:var(--rust, #c0392b)}
+.diffbody .ctx{color:var(--muted, #888)}
 a.dl{display:inline-block;font-size:12px;margin:0 0 8px;padding:0 10px;color:var(--link, #1a56db);text-decoration:none}
 .out a.dl{padding:4px 0 0}
 a.dl:hover{text-decoration:underline}
@@ -165,12 +176,12 @@ a.dl:hover{text-decoration:underline}
 .wout .opreview-note{padding-top:0}
 /* Attach a file: a small form under the working outputs. */
 .attachform{border:1px dashed var(--line, #ddd);border-radius:6px;padding:10px;margin:0 0 10px}
-.attachform input[type=text]{display:block;width:100%;box-sizing:border-box;margin:6px 0 0;padding:6px 8px;font:inherit;border:1px solid var(--line, #ccc);border-radius:5px;background:var(--bg, #fff);color:inherit}
+.attachform input[type=text]{display:block;width:100%;box-sizing:border-box;margin:6px 0 0;padding:6px 8px;font:inherit;border:1px solid var(--line, #ccc);border-radius:5px;background:var(--card, #fff);color:var(--ink)}
 .attachform input[type=file]{display:block;margin:4px 0 0;font-size:13px;max-width:100%}
 .attachrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
-.attachbtn{padding:6px 14px;font:inherit;border:1px solid var(--line, #ccc);border-radius:5px;background:var(--ink, #1a1a1a);color:var(--bg, #fff);cursor:pointer}
+.attachbtn{padding:6px 14px;font:inherit;border:1px solid var(--accent);border-radius:5px;background:var(--accent);color:#fff;cursor:pointer}
 .attachbtn:hover{opacity:.9}
-.attachform .hint{font-size:12px;color:var(--muted, #666)}
+.attachform .hint{font-size:12px;color:var(--faint, #666)}
 .attachform code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px}
 .plain li{margin:0 0 .4rem;line-height:1.45;overflow-wrap:anywhere}
 /* A task's history: the date, who, what happened, one line each. */
@@ -426,6 +437,39 @@ const SCRIPT = `
       }).catch(function () { /* preview is best-effort; the Download link stands */ });
     }
   }
+  // How this output changed from the one it is based on (#253). A short lineage
+  // line for every kind, and, when both versions are readable text, a collapsible
+  // line diff. Honest when there is no diff: it says why, never a guess.
+  function diffSummary(d) {
+    var parts = [];
+    if (d.added) parts.push('+' + d.added);
+    if (d.removed) parts.push('\\u2212' + d.removed);
+    return 'Changes from the previous version (' + (parts.join(' ') || 'none') + ')';
+  }
+  function appendVersion(parent, o) {
+    var d = o.diff;
+    if (!d) return;
+    var lin = document.createElement('p'); lin.className = 'onote lineage';
+    lin.textContent = 'New version of ' + (d.basedOnTitle ? '\\u201c' + d.basedOnTitle + '\\u201d' : 'an earlier output');
+    parent.appendChild(lin);
+    var note = function (text) { var p = document.createElement('p'); p.className = 'onote difnote'; p.textContent = text; parent.appendChild(p); };
+    if (!d.diffable) { if (d.reason) note('No text diff \\u00b7 ' + d.reason); return; }
+    if (d.unchanged) { note('No change from the previous version'); return; }
+    if (d.tooLarge) { note('Changed \\u2014 too large to preview; download both to compare'); return; }
+    var det = document.createElement('details'); det.className = 'diff';
+    var s = document.createElement('summary'); s.textContent = diffSummary(d); det.appendChild(s);
+    var pre = document.createElement('pre'); pre.className = 'diffbody';
+    (d.hunks || []).forEach(function (line) {
+      var row = document.createElement('div');
+      var c = line.charAt(0);
+      row.className = c === '+' ? 'add' : c === '-' ? 'del' : 'ctx';
+      row.textContent = line;
+      pre.appendChild(row);
+    });
+    if (d.truncated) { var m = document.createElement('div'); m.className = 'ctx'; m.textContent = '\\u2026 more changes not shown'; pre.appendChild(m); }
+    det.appendChild(pre);
+    parent.appendChild(det);
+  }
   function showWork(items) {
     var wrap = document.getElementById('d-work-wrap');
     var box = document.getElementById('d-work');
@@ -448,6 +492,7 @@ const SCRIPT = `
       var body = document.createElement('p'); body.className = 'wbody'; body.textContent = outputText(o); d.appendChild(body);
       addPreview(d, o);
       if (o.dl) { var dla = document.createElement('a'); dla.className = 'dl'; dla.href = o.dl; dla.setAttribute('download', ''); dla.textContent = 'Download file'; d.appendChild(dla); }
+      appendVersion(d, o);
       if (o.notes) { var n = document.createElement('p'); n.className = 'wnote'; n.textContent = 'Notes: ' + o.notes; d.appendChild(n); }
       if (o.prompt) { var q = document.createElement('p'); q.className = 'wnote'; q.textContent = 'Asked: ' + o.prompt; d.appendChild(q); }
       box.appendChild(d);
@@ -508,6 +553,7 @@ const SCRIPT = `
         var b = document.createElement('p'); b.className = 'obody'; b.textContent = outputText(o); card.appendChild(b);
         if (o.dl) { var odl = document.createElement('a'); odl.className = 'dl'; odl.href = o.dl; odl.setAttribute('download', ''); odl.textContent = 'Download file'; card.appendChild(odl); }
         if (o.kind === 'file' && o.file && o.file.sha256) { var h = document.createElement('p'); h.className = 'onote hash'; h.textContent = 'SHA-256: ' + o.file.sha256; card.appendChild(h); }
+        appendVersion(card, o);
         if (o.notes) { var n = document.createElement('p'); n.className = 'onote'; n.textContent = 'Notes: ' + o.notes; card.appendChild(n); }
         if (o.prompt) { var q = document.createElement('p'); q.className = 'onote'; q.textContent = 'Asked: ' + o.prompt; card.appendChild(q); }
         outBox.appendChild(card);
@@ -548,7 +594,7 @@ const SCRIPT = `
     // A task takes a file; a waiting item does not. The route checks scope again,
     // so this only points the form at the task it is open on.
     var attach = document.getElementById('d-attach');
-    if (!queued && el.dataset.attach && el.dataset.done !== '1') {
+    if (!queued && el.dataset.attach && el.dataset.done !== '1' && el.dataset.archived !== '1') {
       attach.action = el.dataset.attach;
       attach.hidden = false;
       try { attach.reset(); } catch (e) { /* older browsers */ }
