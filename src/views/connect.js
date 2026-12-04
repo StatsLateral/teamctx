@@ -16,26 +16,27 @@ export const lendsNothing = (project) => `${project} has not lent GitHub access,
  * tells nobody what to fix.
  */
 export const waysInCards = ({ github, google, googleWhy }) => `
-<section class="card">
-<h2>Continue with GitHub</h2>
-<p class="muted">For the manager, and anyone who works in the repository. Sign in
-with the GitHub account that can see it.</p>
-<p><a class="btn" href="${github}">Continue with GitHub</a></p>
+<section class="card role-manager">
+<h2>Team managers</h2>
+<p class="muted">You set up the project, approve the work and reach its repository.
+Sign in with the GitHub account that can see the repository.</p>
+<p><a class="btn role-manager" href="${github}">Continue with GitHub (For Team Managers)</a></p>
 </section>
 
-<section class="card">
-<h2>Continue with Google</h2>
-<p class="muted">For anyone invited to the project by email, with no GitHub
-account. Sign in with that same address — another one is not recognised.</p>
+<section class="card role-member">
+<h2>Team members</h2>
+<p class="muted">You were invited by email and don't need a GitHub account. You pick
+up tasks and send in your work. Use the address you were invited with &mdash; another
+one is not recognised.</p>
 ${google
-    ? `<p><a class="btn" href="${google}">Continue with Google</a></p>`
-    : `<p><span class="btn off" aria-disabled="true">Continue with Google</span></p>
+    ? `<p><a class="btn role-member" href="${google}">Continue with Google (For Team Members)</a></p>`
+    : `<p><span class="btn off" aria-disabled="true">Continue with Google (For Team Members)</span></p>
 <p class="muted">${esc(googleWhy || 'Google sign-in is not available here.')}</p>`}
 </section>`;
 export const choosePage = ({ state, project = null, google = true, lends = true }) => shell('Connect', `
 <h1>Connect${project ? ` to ${esc(project)}` : ' to teamctx'}</h1>
-<p>Sign in so teamctx knows who you are. It is how your work is attributed, and
-what decides which part of the project you see.</p>
+<p>Sign in so your team knows who you are. Your work is saved under your name, and you
+only see the projects you've been invited to.</p>
 
 ${waysInCards({
     github: `/oauth/choose/github?state=${encodeURIComponent(state)}`,
@@ -51,18 +52,21 @@ export const signInPage = ({ returnTo = null, ways = { google: true, why: null }
   return shell('Sign in', `
 ${navBar({ user: null, current: '/signin' })}
 <h1>Sign in</h1>
-<p>Sign in so teamctx knows who you are. It is how your work is attributed, and
-what decides which part of a project you see.</p>
+<p>Sign in so your team knows who you are. Your work is saved under your name, and you
+only see the projects you've been invited to.</p>
 ${waysInCards({
     github: `/settings/signin${back}`,
     google: ways.google ? `/settings/signin/google${back}` : null,
     googleWhy: ways.why,
   })}
-<p class="muted">Both reach the same saved keys, and the same projects, when they
-carry the same address.</p>
-<p class="muted">GitHub will not prompt you again if you have already
-authorised teamctx. To sign in as a different account, revoke teamctx under
-<a href="https://github.com/settings/applications" target="_blank" rel="noreferrer">GitHub &rarr; Authorized OAuth Apps</a> first.</p>`);
+<p class="muted">If you use the same email either way, you'll see the same projects.</p>
+<p class="muted">Your team's files stay in your own GitHub repository, and only people on
+the project's team list can open it.</p>
+<details class="muted"><summary>Signing in as the wrong account?</summary>
+<p class="muted">GitHub will not prompt you again if you have already authorised
+teamctx. To sign in as a different account, revoke teamctx under
+<a href="https://github.com/settings/applications" target="_blank" rel="noreferrer">GitHub &rarr; Authorized OAuth Apps</a> first.</p>
+</details>`);
 };
 
 /**

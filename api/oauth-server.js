@@ -359,9 +359,12 @@ app.get('/oauth/google/callback', async (req, res) => {
       const sid = randomBytes(24).toString('base64url');
       await kvSet(keys.session(sid), {
         id: null, login: null, name: googleUser.name, email: googleUser.email, token: null, source: 'google',
+        signedInAt: Date.now(),
       }, { ttlSeconds: TTL.session });
+      // A session cookie, with no Max-Age: it survives refreshes, link clicks
+      // and new tabs (the reported bug), and the browser drops it on quit (#351).
       res.setHeader('Set-Cookie',
-        `teamctx_sid=${sid}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${TTL.session}`);
+        `teamctx_sid=${sid}; HttpOnly; Secure; SameSite=Lax; Path=/`);
       return res.redirect(303, settingsPending.returnTo || '/settings');
     } catch (e) {
       return signInFailed(res, e);
@@ -405,9 +408,11 @@ app.get('/oauth/github/callback', async (req, res) => {
         await linkGithubIdentity({ email: githubUser.email, githubId: githubUser.id });
       } catch { /* best effort — never block a sign-in on it */ }
       const sid = randomBytes(24).toString('base64url');
-      await kvSet(keys.session(sid), githubUser, { ttlSeconds: TTL.session });
+      await kvSet(keys.session(sid), { ...githubUser, signedInAt: Date.now() }, { ttlSeconds: TTL.session });
+      // A session cookie, with no Max-Age: it survives refreshes, link clicks
+      // and new tabs (the reported bug), and the browser drops it on quit (#351).
       res.setHeader('Set-Cookie',
-        `teamctx_sid=${sid}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${TTL.session}`);
+        `teamctx_sid=${sid}; HttpOnly; Secure; SameSite=Lax; Path=/`);
       return res.redirect(303, settingsPending.returnTo || '/settings');
     } catch (e) {
       return signInFailed(res, e);
@@ -503,10 +508,32 @@ function readSessionId(req) {
   return match ? match[1] : null;
 }
 
+/**
+ * How long to slide a session's expiry to on a request, in seconds — or null if
+ * it has passed its absolute cap and the person should be signed out (#351).
+ *
+ * Sliding keeps a tab in use signed in: each request pushes expiry forward by
+ * TTL.session (24h). The absolute cap bounds how long that can go on from first
+ * sign-in, so the session — and the GitHub token it carries — cannot be kept
+ * alive forever. A session stored before this change has no stamp and slides
+ * without a cap rather than signing the person out; it gains one on next sign-in.
+ */
+export function sessionSlideTtl(signedInAt, now = Date.now()) {
+  if (typeof signedInAt !== 'number') return TTL.session;
+  const deadline = signedInAt + TTL.sessionAbsolute * 1000;
+  if (now >= deadline) return null;
+  return Math.min(TTL.session, Math.ceil((deadline - now) / 1000));
+}
+
 async function currentUser(req) {
   const sid = readSessionId(req);
   if (!sid) return null;
-  return await kvGet(keys.session(sid));
+  const session = await kvGet(keys.session(sid));
+  if (!session) return null;
+  const ttl = sessionSlideTtl(session.signedInAt);
+  if (ttl === null) { await kvDelete(keys.session(sid)); return null; }
+  await kvSet(keys.session(sid), session, { ttlSeconds: ttl });
+  return session;
 }
 
 app.get('/settings', async (req, res) => {
