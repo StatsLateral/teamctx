@@ -510,6 +510,8 @@ export const keys = {
   agentLastUsed: id => `teamctx:agent:last-used:${id}`,
   /** How many contributions an agent has sent on one UTC day. 2 days. */
   agentDaily: (id, day) => `teamctx:agent:daily:${id}:${day}`,
+  /** How many files a signed-in person has fetched by URL on one UTC day. 2 days. */
+  urlFetchDaily: (key, day) => `teamctx:fetch:daily:${key}:${day}`,
   /**
    * A project's Slack incoming webhook (#182), set by a manager in Settings:
    * `{ url, setBy, setAt }`. A credential, so it lives here and never in the
@@ -557,5 +559,12 @@ export const TTL = {
   // use never expires, but one left unused for 30 days does. Shorter than the
   // old 90 days to narrow the window a stolen refresh token is useful for.
   refreshToken: 30 * 24 * 60 * 60,
-  session: 60 * 60,
+  // 24-hour idle, sliding: each request pushes the stored session's expiry
+  // forward (see currentUser in api/oauth-server.js), so a tab in use stays
+  // signed in; idle for 24 hours it lapses. The cookie is a session cookie, so
+  // closing the browser ends it sooner. Capped by sessionAbsolute (#351).
+  session: 24 * 60 * 60,
+  // The most sliding can keep a session — and the GitHub token it carries —
+  // alive from first sign-in, however active. Bounds a stolen cookie's window.
+  sessionAbsolute: 7 * 24 * 60 * 60,
 };

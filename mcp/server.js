@@ -43,7 +43,7 @@ import { assertJoinableContext } from '../src/context-gate.js';
 import { contributeCore } from '../cli/commands/contribute.core.js';
 import { buildBrief } from '../cli/commands/brief.core.js';
 import {
-  listTasksFiltered, getTask, prepareTaskChanges, saveOutput, saveLinkOutput, submitTask, addTask, setTaskStatus, assignTask, linkTask, removeTask, compileTask, assertNotAccepted,
+  listTasksFiltered, getTask, prepareTaskChanges, saveOutput, saveLinkOutput, saveFileOutput, submitTask, addTask, setTaskStatus, assignTask, linkTask, removeTask, compileTask, assertNotAccepted,
 } from '../cli/commands/task.core.js';
 import { listMembers, addMember, removeMember, setMemberWorkstreams, setMemberExternal } from '../cli/commands/member.core.js';
 import { getConfig, setConfig, repairManagerGate, setReviewPolicy } from '../cli/commands/config.core.js';
@@ -65,6 +65,8 @@ import {
 } from '../src/agents.js';
 import { takeDailyContribution } from '../src/oauth/agent-tokens.js';
 import { createUploadTicket } from '../src/oauth/upload-tickets.js';
+import { fetchRemoteFile, fileNameFromUrl, RemoteFetchError } from '../src/oauth/fetch-remote-file.js';
+import { takeDailyUrlFetch } from '../src/oauth/fetch-quota.js';
 import { FILE_OUTPUT_EXTENSIONS, FILE_OUTPUT_TYPES, extensionOf, humanBytes, MAX_PAGE_UPLOAD_BYTES } from '../src/file-output.js';
 import { contextFreshness, freshnessLine, withFreshness } from '../src/freshness.js';
 
@@ -336,6 +338,24 @@ export const TOOLS = [
         size: { type: 'number', description: 'The file size in bytes, if you know it. Used only to refuse an over-limit file before you send it; the real check is on the bytes.' },
       },
       required: ['id', 'name'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'attach_file_from_url',
+    description: "**Store a file that already lives at a direct download URL as a task output, without carrying its bytes.** Reach for this when you have a URL whose bytes ARE the file (a platform's download link for a file you generated, a pre-signed object URL, a raw file link) and a copy should be kept on the task. teamctx fetches the bytes server-side and stores them exactly as a page upload is — the bytes never pass through you, so it costs the same handful of tokens whatever the file's size. The file is fetched over http/https only, from a public address only (a URL that points at a private or internal host is refused), size- and type-checked on arrival, and recorded as a working output under your name; nothing is queued and nobody is asked to approve it, as with `task_output`. Allowed types: " + FILE_OUTPUT_EXTENSIONS.join(', ') + ". The most one file may be is " + humanBytes(MAX_PAGE_UPLOAD_BYTES) + "; a larger one should be kept in a cloud tool and attached with `task_attach_link`. One file per call. Choose between the three ways to add a file: this one when the bytes already sit at a fetchable URL; `request_upload` when you must send bytes up from your own sandbox; `task_attach_link` when the deliverable should STAY in a connected cloud tool and only be pointed at (teamctx copies nothing). If the URL does not end in the file's name, pass `name` with the right extension. Returns { output, task }.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Task number such as 3.2, task id, or a unique prefix of one' },
+        url: { type: 'string', description: 'A direct http/https download URL whose bytes are the file itself' },
+        name: { type: 'string', description: 'What the file is called, with its extension (for example chart.png). Defaults to the last segment of the URL; pass it when the URL has no file name.' },
+        title: { type: 'string', description: 'A title for the output; defaults to the file name' },
+        prompt: { type: 'string', description: 'What the person asked for that produced this' },
+        notes: { type: 'string', description: "The person's own notes on it" },
+        basedOn: { type: 'string', description: 'The id of the output this carries on from' },
+      },
+      required: ['id', 'url'],
       additionalProperties: false,
     },
   },
@@ -700,12 +720,25 @@ export const TOOLS = [
   },
   {
     name: 'task_rm',
-    description: RISKY + "permanently deletes a task and its compiled prompt file, then commits. There is no undo short of a git revert. Report the task title to the user and confirm before calling. A task whose work was accepted can be removed only by a manager, with `reason` saying why; its outputs and approval stay, its acceptance is closed, and `stillActive` lists anything else recorded when it was accepted: tell the manager, who decides whether those stand." + REPORT,
+    description: RISKY + "permanently deletes a task and its compiled prompt file, then commits. There is no undo short of a git revert. Report the task title to the user and confirm before calling. A task that already has a saved output cannot be deleted — it would take its outputs and history with it; archive it with task_archive instead. A task whose work was accepted can be removed only by a manager, with `reason` saying why; its outputs and approval stay, its acceptance is closed, and `stillActive` lists anything else recorded when it was accepted: tell the manager, who decides whether those stand." + REPORT,
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string' },
         reason: { type: 'string', description: 'Why an accepted task is leaving the plan. Required for an accepted task; ask the manager for it.' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'task_archive',
+    description: "Retire a task that has work on it but should no longer be done, and commit. Managers only. The task keeps its number and its saved outputs, so old links, reviews and history still resolve, but it drops out of the approved context, the brief, the default task list and compiled prompts, and nobody can save, submit or compile on it. Use this instead of task_rm when a task has been picked up (task_rm refuses it). Pass `unarchive:true` to bring it back to open. Returns unchanged:true without committing if it was already in that state." + REPORT,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        unarchive: { type: 'boolean', description: 'Bring an archived task back to open instead of archiving it.' },
       },
       required: ['id'],
       additionalProperties: false,
@@ -726,6 +759,58 @@ export const TOOLS = [
     },
   },
 ];
+
+// MCP tool annotations (#346). Tell a connected client which tools only read and
+// which change the project, so it can decide when to surface a call for the user
+// to confirm. SDK field names (readOnlyHint/destructiveHint/idempotentHint); the
+// spec calls them hints, not guarantees.
+//
+// Fail-safe default: a tool that is not listed read-only is treated as a write
+// (additive, reversible, non-idempotent), so a new tool left unclassified
+// over-warns rather than being advertised as a safe read.
+const READ_ONLY_TOOLS = new Set([
+  'get_context', 'list_workstreams', 'get_workstream', 'list_records', 'get_record',
+  'record_history', 'get_role_context', 'list_roles', 'list_snapshots', 'get_snapshot',
+  'get_current_snapshot', 'list_pending_reviews', 'my_brief', 'get_status',
+  'get_connect_url', 'get_config', 'get_stats', 'list_tasks', 'list_members',
+  'get_task', 'manager_list',
+]);
+// ask / suggest_roles / propose_structure write no project data, but each spends
+// the project's AI budget — a metered side effect — so they are deliberately not
+// marked read-only (a client should still be free to surface them).
+// Writes whose effect is hard to undo: a removal, a hand-over of control, or an
+// approval/rejection that applies or discards queued work. The hint is
+// worst-case ("may be destructive"): review_reject is here because it can
+// archive a standalone contribution, even though rejecting a task submission
+// only sends feedback and leaves the task open — a false confirm is cheaper than
+// a missed one. snapshot_approve is not here: it only repoints the
+// current-approved snapshot, which is reversible by approving another; applying
+// a contribution (review_approve) is not.
+const DESTRUCTIVE_TOOLS = new Set([
+  'task_rm', 'member_rm', 'manager_remove', 'manager_transfer',
+  'review_approve', 'review_reject', 'snapshot_reject',
+]);
+// Writes that reach a fixed end state — calling again with the same args changes
+// nothing more. Omitted where the repeat-effect is unclear (the safe default is
+// non-idempotent): snapshot_approve, for one, throws on an already-approved
+// snapshot rather than no-op'ing.
+const IDEMPOTENT_TOOLS = new Set([
+  'task_done', 'task_reopen', 'task_assign', 'task_link', 'role_assign',
+  'workstream_use', 'member_scope', 'member_external', 'member_rm', 'task_rm',
+  'manager_remove', 'set_review_policy', 'config_set', 'repair_manager_gate',
+  'task_compile',
+]);
+
+export function annotationsFor(name) {
+  if (READ_ONLY_TOOLS.has(name)) return { readOnlyHint: true };
+  return {
+    readOnlyHint: false,
+    destructiveHint: DESTRUCTIVE_TOOLS.has(name),
+    idempotentHint: IDEMPOTENT_TOOLS.has(name),
+  };
+}
+
+for (const tool of TOOLS) tool.annotations = annotationsFor(tool.name);
 
 function textResult(value) {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
@@ -1679,6 +1764,71 @@ export function makeHandlers(projectRoot) {
       });
     },
 
+    async attach_file_from_url(args = {}) {
+      // The fetch happens inside the hosted network, so the SSRF guard and the
+      // server-side fetcher only exist here; a clone fetches with no such shield
+      // and should use the command line, which reads the file off the local disk.
+      if (!isHosted) {
+        throw new Error('attach_file_from_url is only available on the hosted connector. '
+          + 'On the command line, attach a file with `teamctx task attach <task> <file>`.');
+      }
+      const teamctxDir = dir();
+      const config = readConfig(teamctxDir);
+      await assertTaskInScope(teamctxDir, args.id);
+      let task;
+      try { task = getTask({ id: args.id, teamctxDir }); }
+      catch { throw new Error(`No task matches "${args.id}".`); }
+      assertNotAccepted(task, teamctxDir);
+
+      const url = String(args.url || '').trim();
+      if (!url) throw new Error('A download URL is required.');
+      // Take the name from the caller, else from the URL's last path segment, and
+      // refuse a clearly-wrong type before spending a fetch on it. The bytes are
+      // still the authority — saveFileOutput re-checks size and that the real type
+      // matches the name — but a bad extension is free to catch here.
+      const name = String(args.name || '').trim() || fileNameFromUrl(url);
+      const ext = extensionOf(name);
+      if (!ext || !(ext in FILE_OUTPUT_TYPES)) {
+        throw new Error(`A .${ext || '?'} file is not an allowed output type. Allowed: ${FILE_OUTPUT_EXTENSIONS.join(', ')}.`
+          + (args.name ? '' : ' If the URL does not end in the file name, pass `name` with the right extension.'));
+      }
+
+      // Only a signed-in person reaches this tool — an agent token cannot, the
+      // by-URL fetch not being one of its three tools, so the agent's own daily
+      // limit never covers this path. Cap it per person per day instead, and
+      // count the attempt before the fetch, so probing a run of URLs spends the
+      // budget just as fetching real files does rather than being free.
+      const { actor } = await who(teamctxDir, config);
+      const quota = await takeDailyUrlFetch({ key: actor.key });
+      if (!quota.ok) {
+        throw new Error(`This account has fetched ${quota.limit} files by URL today, its daily limit. `
+          + `It can fetch more after ${quota.resetsAt}. A file already to hand can be attached with `
+          + 'request_upload, or by the person with `teamctx task attach`, which does not count against this.');
+      }
+
+      let fetched;
+      try {
+        fetched = await fetchRemoteFile(url, { maxBytes: MAX_PAGE_UPLOAD_BYTES });
+      } catch (e) {
+        if (e instanceof RemoteFetchError) throw new Error(`Could not fetch that file: ${e.message}.`);
+        throw e;
+      }
+
+      const r = await saveFileOutput({
+        id: task.id, bytes: fetched.bytes, name, title: args.title, notes: args.notes,
+        prompt: args.prompt, basedOn: args.basedOn, source: 'mcp', actor,
+        maxBytes: MAX_PAGE_UPLOAD_BYTES, teamctxDir, projectDir: gitCwd,
+      });
+      const link = await this.viewUrl({ task: r.task.id, ref: r.task.key });
+      return textResult({
+        ...r,
+        ...link,
+        reportBack: withLink(
+          `Fetched "${r.output.file.name}" from the URL and stored it as a working output on task ${r.task.key || r.task.id}. `
+          + `The bytes never passed through you. Nothing was sent for approval.`, link),
+      });
+    },
+
     async task_add(args = {}) {
       const teamctxDir = dir();
       const config = readConfig(teamctxDir);
@@ -1823,6 +1973,36 @@ export function makeHandlers(projectRoot) {
           + (r.accepted ? ' Its accepted work and approval are kept in the history.' : '')
           + (still.length ? ` Still in the context from when it was accepted: ${still.join('; ')}. Ask the manager whether those stand.` : ''),
       });
+    },
+
+    async task_archive(args = {}) {
+      const teamctxDir = dir();
+      await assertTaskInScope(teamctxDir, args.id);
+      // Retiring a task shapes the plan everyone reads, so it is a manager's
+      // call — never an agent's, which is never a manager.
+      const config = readConfig(teamctxDir);
+      if (!(await this.isManagerNow(teamctxDir, config))) {
+        throw new Error('Only a manager can archive or un-archive a task.');
+      }
+      const unarchive = !!args.unarchive;
+      // Un-archive only moves an archived task; it must not quietly reopen a done
+      // one that was never archived.
+      if (unarchive) {
+        const current = getTask({ id: args.id, teamctxDir });
+        if (current.status !== 'archived') {
+          return textResult({ task: current, unchanged: true, reportBack: `Task ${current.key || current.id} is not archived, so there is nothing to un-archive.` });
+        }
+      }
+      const r = await setTaskStatus({
+        id: args.id, status: unarchive ? 'open' : 'archived', teamctxDir, projectDir: gitCwd,
+      });
+      const link = await this.viewUrl({ task: r.task.id, ref: r.task.key });
+      const label = r.task.key || r.task.id;
+      const msg = unarchive
+        ? (r.unchanged ? `Task ${label} was not archived.` : `Task ${label} un-archived and back in the plan.`)
+        : (r.unchanged ? `Task ${label} was already archived.`
+          : `Task ${label} archived: it keeps its number and outputs, drops out of the context, and nobody can work it until it is un-archived.`);
+      return textResult({ ...r, ...link, reportBack: withLink(msg, link) });
     },
 
     async task_compile(args = {}) {
@@ -2330,6 +2510,8 @@ const AGENT_TOOL_DEFS = {
     },
   },
 };
+
+for (const def of Object.values(AGENT_TOOL_DEFS)) def.annotations = annotationsFor(def.name);
 
 /** What a caller is shown by `tools/list`. An agent sees only what it may call. */
 export function toolsFor(projectRoot) {
