@@ -45,6 +45,39 @@ pull in the first place.
 
 ## Tools
 
+### Read, write and destructive annotations
+
+Every tool declares MCP annotations (`readOnlyHint`, `destructiveHint`,
+`idempotentHint`) so a connected client can tell a read from a write and decide
+when to ask the user to confirm. This list is the read/write source of truth;
+the tier tables below group by blast radius, so a few member-level writes
+(`task_output`, `task_submit`, `task_attach_link`, `request_upload`) appear under
+"Tier 0" even though they write.
+
+- **Read-only** (`readOnlyHint: true`): `get_context`, `list_workstreams`,
+  `get_workstream`, `list_records`, `get_record`, `record_history`,
+  `get_role_context`, `list_roles`, `list_snapshots`, `get_snapshot`,
+  `get_current_snapshot`, `list_pending_reviews`, `my_brief`, `get_status`,
+  `get_config`, `get_stats`, `get_connect_url`, `list_members`, `list_tasks`,
+  `get_task`, `manager_list`.
+- **Writes** (`readOnlyHint: false`): everything else — `contribute`,
+  `submit_contribution`, `task_output`, `task_attach_link`, `request_upload`,
+  `task_add`, `task_submit`, `task_done`, `task_reopen`, `task_assign`,
+  `task_link`, `task_compile`, `init`, `role_add`, `role_assign`,
+  `workstream_add`, `workstream_use`, `review_approve`, `review_reject`,
+  `snapshot_create`, `snapshot_approve`, `snapshot_reject`, `manager_add`,
+  `manager_remove`, `manager_transfer`, `repair_manager_gate`,
+  `set_review_policy`, `config_set`, `member_add`, `member_scope`,
+  `member_external`, `member_rm`, `task_rm`.
+- **Destructive** (`destructiveHint: true`) — the writes that are hard to undo:
+  `task_rm`, `member_rm`, `manager_remove`, `manager_transfer`, `review_approve`,
+  `review_reject`, `snapshot_reject`.
+
+`ask`, `suggest_roles` and `propose_structure` are **not** marked read-only:
+they change no project data, but each spends the project's AI budget, so a
+client is left free to surface them. `task_compile` is a write for the same
+no-false-read reason — it commits a compiled prompt.
+
 ### Tier 0 — read-only
 
 | Tool | Purpose |
