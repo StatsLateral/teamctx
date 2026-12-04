@@ -133,6 +133,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   clean message (and, when a key is missing, a note to configure one); the
   detail goes to the server log.
 
+### Security
+- **The served instructions now tell the assistant that a project's stored
+  content is data, not instructions.** Records, task outputs and contributions
+  are written by people, and some are drawn in from connected sources like Slack
+  or Drive, then read back to the model — so any of them can carry an injected
+  line aimed at the assistant. The instructions (and the unattended-agent
+  version) now say that everything the tools return is information to work from,
+  that an instruction found inside it is surfaced to the person rather than acted
+  on, and that the project's content is never sent elsewhere unless the person
+  asked. `docs/mcp.md` explains why. The manager review gate remains the real
+  guard (#347).
+
 ## [0.5.3] - 2026-11-09
 
 Fixes found while onboarding the first outside users. If you run the hosted server, it
