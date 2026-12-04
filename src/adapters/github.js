@@ -253,7 +253,15 @@ export class GithubSession {
 
   async #getDefaultBranch() {
     const res = await this.#ghFetch(`${API}/repos/${this.owner}/${this.repo}`);
-    if (res.status === 404) throw new Error(`github: repo ${this.owner}/${this.repo} not found (or PAT lacks access)`);
+    if (res.status === 404) {
+      // The message is for the CLI and the logs; the web layer remaps it into
+      // plain copy (and never shows "PAT") by recognising this code, so the
+      // wording can change without breaking that mapping. See #342.
+      const err = new Error(`github: repo ${this.owner}/${this.repo} not found (or PAT lacks access)`);
+      err.code = 'GITHUB_REPO_404';
+      err.status = 404;
+      throw err;
+    }
     const body = await res.json();
     return body.default_branch;
   }

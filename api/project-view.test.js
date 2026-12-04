@@ -9,7 +9,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import http from 'http';
 import { JSDOM } from 'jsdom';
 
-const repo = vi.hoisted(() => ({ files: new Map(), prefetchError: null, gone: new Set(), unknown: new Set(), moved: new Map() }));
+const repo = vi.hoisted(() => ({ files: new Map(), prefetchError: null, prefetchErrorCode: null, gone: new Set(), unknown: new Set(), moved: new Map() }));
 
 vi.mock('../src/adapters/github.js', async (orig) => ({
   ...(await orig()),
@@ -22,7 +22,12 @@ vi.mock('../src/adapters/github.js', async (orig) => ({
       repo.usedToken = ghToken;
     }
 
-    async prefetch() { if (repo.prefetchError) throw new Error(repo.prefetchError); }
+    async prefetch() {
+      if (!repo.prefetchError) return;
+      const e = new Error(repo.prefetchError);
+      if (repo.prefetchErrorCode) e.code = repo.prefetchErrorCode;
+      throw e;
+    }
 
     read(p) { return repo.files.has(p) ? { content: repo.files.get(p) } : null; }
 
@@ -100,6 +105,7 @@ function project() {
     })],
   ]);
   repo.prefetchError = null;
+  repo.prefetchErrorCode = null;
 }
 
 /**
@@ -281,6 +287,48 @@ describe('getting there', () => {
     const { body } = await visit('/project/acme/ledger', MANAGER);
     expect(body).toMatch(/Sign out/);
     expect(body).not.toMatch(/href="\/signin"/);
+  });
+
+  describe('a GitHub sign-in that cannot see a private repo (a 404) — #342', () => {
+    // The adapter marks a repo 404 with this code; the view maps it to plain copy
+    // and never shows "PAT" or the raw status on a web page.
+    const asRepo404 = () => {
+      repo.prefetchError = 'github: repo acme/ledger not found (or PAT lacks access)';
+      repo.prefetchErrorCode = 'GITHUB_REPO_404';
+    };
+
+    it('never confirms the repo exists, even when the project lends access', async () => {
+      // GitHub 404s (not 403s) so a stranger who guesses owner/repo learns
+      // nothing. The message must hold that line: a lent credential proves the
+      // repo is real, but saying so would confirm it, so the copy stays
+      // conditional either way and never claims "shared with your email".
+      await lend();
+      asRepo404();
+      const { status, body } = await visit('/project/acme/ledger', MANAGER);
+      expect(status).toBe(403);
+      expect(body).toMatch(/If you were invited by email, sign in with Google/);
+      expect(body).not.toMatch(/shared with your email/);
+      expect(body).not.toContain('PAT');
+      expect(body).not.toMatch(/could not be read: github:/);
+    });
+
+    it('gives the same conditional copy when the project has lent no access', async () => {
+      asRepo404(); // no lend()
+      const { status, body } = await visit('/project/acme/ledger', MANAGER);
+      expect(status).toBe(403);
+      expect(body).toMatch(/If you were invited by email, sign in with Google/);
+      expect(body).not.toContain('PAT');
+    });
+
+    it('gives a Google sign-in the lent-credential message, not the GitHub-account copy', async () => {
+      await lend(); // so a Google sign-in gets as far as reading, then the lent token 404s
+      asRepo404();
+      const { status, body } = await visit('/project/acme/ledger', MEMBER_GOOGLE);
+      expect(status).toBe(403);
+      expect(body).toMatch(/the GitHub access its manager lent/);
+      expect(body).not.toMatch(/your GitHub account/);
+      expect(body).not.toContain('PAT');
+    });
   });
 
   describe('when GitHub rejects the credential itself', () => {
