@@ -24,9 +24,15 @@ import { managerKeys, matchesActor } from '../review.js';
  *      credential.
  */
 export class MemberAccessError extends Error {
-  constructor(message) {
+  /**
+   * `reason` is a short fixed code (`not_lent`, `config_unreadable_404`,
+   * `config_unparsable`, `not_on_roster`) that is safe to log: it never carries
+   * an address, a token or any text from the request, unlike the message.
+   */
+  constructor(message, reason = 'denied') {
     super(message);
     this.code = 'MEMBER_ACCESS_DENIED';
+    this.reason = reason;
   }
 }
 
@@ -38,13 +44,14 @@ export async function readConfigJson({ owner, repo, token, ref }) {
   });
   if (!res.ok) {
     throw new MemberAccessError(
-      `The credential this project lends can no longer read ${owner}/${repo} (GitHub said ${res.status}).`);
+      `The credential this project lends can no longer read ${owner}/${repo} (GitHub said ${res.status}).`,
+      `config_unreadable_${res.status}`);
   }
   const body = await res.json();
   try {
     return JSON.parse(Buffer.from(body.content || '', 'base64').toString('utf8'));
   } catch {
-    throw new MemberAccessError(`${owner}/${repo} has no readable .teamctx/config.json.`);
+    throw new MemberAccessError(`${owner}/${repo} has no readable .teamctx/config.json.`, 'config_unparsable');
   }
 }
 
@@ -53,7 +60,7 @@ export async function resolveGoogleMember({ googleUser, owner, repo }) {
   if (!token) {
     throw new MemberAccessError(
       `${owner}/${repo} has not lent GitHub access, so it cannot accept members without a GitHub account yet. `
-      + 'The manager can turn this on from the teamctx settings page.');
+      + 'The manager can turn this on from the teamctx settings page.', 'not_lent');
   }
 
   // Always the default branch, never a ref the caller names. A removed member
@@ -97,7 +104,7 @@ export async function resolveGoogleMember({ googleUser, owner, repo }) {
     // who it thinks you are gives nobody anything to act on.
     throw new MemberAccessError(
       `${googleUser.email} is not on the ${owner}/${repo} roster. `
-      + 'Ask the manager to add that exact address, or sign in with the one they invited.');
+      + 'Ask the manager to add that exact address, or sign in with the one they invited.', 'not_on_roster');
   }
 
   return { ghToken: token, actor: actorFromMember(member, googleUser), member };

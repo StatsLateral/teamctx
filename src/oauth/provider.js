@@ -1,3 +1,4 @@
+import { resolveGoogleMember, MemberAccessError } from './member-access.js';
 import { randomBytes, createHash } from 'crypto';
 import { InvalidGrantError, InvalidTokenError, InvalidClientMetadataError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { kvGet, kvSet, kvTake, kvDelete, keys, TTL } from './kv.js';
@@ -177,7 +178,7 @@ export class TeamctxOAuthProvider {
    * @param {string} opts.githubClientSecret
    * @param {string} opts.baseUrl  Public origin, e.g. https://teamctx.vercel.app
    */
-  constructor({ githubClientId, githubClientSecret, googleClientId, googleClientSecret, baseUrl }) {
+  constructor({ githubClientId, githubClientSecret, googleClientId, googleClientSecret, baseUrl, checkGoogleMember = null }) {
     this.githubClientId = githubClientId;
     this.githubClientSecret = githubClientSecret;
     // Optional. Without it teamctx works exactly as before, for GitHub accounts
@@ -185,6 +186,11 @@ export class TeamctxOAuthProvider {
     this.googleClientId = googleClientId || null;
     this.googleClientSecret = googleClientSecret || null;
     this.baseUrl = String(baseUrl || '').replace(/\/$/, '');
+    // Optional: `async ({ googleUser, resource })` that throws an error whose
+    // message is fit to show the person when they cannot use the project. Run at
+    // the end of a Google sign-in, so a refusal is read on the page they land on
+    // instead of surfacing later as a bare 401 their assistant cannot explain.
+    this.checkGoogleMember = checkGoogleMember;
   }
 
   get githubCallbackUrl() {
@@ -288,6 +294,10 @@ export class TeamctxOAuthProvider {
       clientSecret: this.googleClientSecret,
       redirectUri: this.googleCallbackUrl,
     });
+
+    if (this.checkGoogleMember && pending.resource) {
+      await this.checkGoogleMember({ googleUser, resource: pending.resource });
+    }
 
     const codeRecord = {
       clientId: pending.clientId,
@@ -757,7 +767,30 @@ export function providerFromEnv(env = process.env) {
     // GitHub-only, exactly as before.
     googleClientId: env.GOOGLE_OAUTH_CLIENT_ID || null,
     googleClientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET || null,
+    checkGoogleMember: checkGoogleMemberForResource,
   });
+}
+
+/**
+ * The roster and lend check a Google sign-in must pass for the project it is
+ * connecting to — the same one the MCP endpoint runs on every request, run once
+ * here so a refusal is explained to the person. A resource that is not a project
+ * address is left to the endpoint.
+ */
+export async function checkGoogleMemberForResource({ googleUser, resource }, resolve = resolveGoogleMember) {
+  let path;
+  try { path = new URL(String(resource)).pathname; } catch { return; }
+  const m = /^\/api\/mcp\/([^/]+)\/([^/]+)\/?$/.exec(path);
+  if (!m) return;
+  try {
+    await resolve({ googleUser, owner: decodeURIComponent(m[1]), repo: decodeURIComponent(m[2]) });
+  } catch (e) {
+    if (e instanceof MemberAccessError) {
+      console.warn(`connect: google sign-in refused (${String(e.reason || 'denied').replace(/[^a-z0-9_]/gi, '').slice(0, 40)})`);
+      throw new OAuthCallbackError('member_refused', e.message);
+    }
+    throw e;
+  }
 }
 
 export function oauthConfigStatus(env = process.env) {

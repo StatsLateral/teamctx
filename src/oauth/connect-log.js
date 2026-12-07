@@ -9,6 +9,9 @@
  * the reason and a short id, and hands that id back to the client so a stuck
  * member can quote it.
  *
+ * `reason` is an optional fixed code saying why (e.g. `not_on_roster`), reduced
+ * to letters, digits and underscores so no address or free text can ride in it.
+ *
  * The one rule: **never log a secret.** Not the token, the authorization code,
  * the client secret, an email or any header value — only the response's own
  * error *code* (`invalid_grant`, `unauthorized`, …), which the SDK and our own
@@ -32,10 +35,10 @@ export function newRequestId() {
  * nothing: a healthy handshake — including the spec's 405 on `GET /api/mcp` — is
  * not a failure and must not look like one in the log.
  */
-export function logConnectFailure({ step, status, code = null, requestId }) {
+export function logConnectFailure({ step, status, code = null, reason = null, requestId }) {
   if (!Number.isInteger(status) || status < 400) return;
   console.warn(
-    `connect: ${step} failed (${status}${code ? ` ${code}` : ''})`
+    `connect: ${step} failed (${status}${code ? ` ${code}` : ''}${reason ? ` ${String(reason).replace(/[^a-z0-9_]/gi, '').slice(0, 40)}` : ''})`
     + (requestId ? ` [${requestId}]` : ''),
   );
 }
