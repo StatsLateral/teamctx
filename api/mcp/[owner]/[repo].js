@@ -252,7 +252,7 @@ export default async function handler(req, res) {
           aiProvider = mine?.provider ?? null;
         }
       } catch (err) {
-        return unauthorized(req, res, owner, repo, err.message);
+        return unauthorized(req, res, owner, repo, err.message, { reason: err.reason || 'member_check_failed' });
       }
     }
   }
@@ -350,14 +350,14 @@ async function githubUserFromToken(ghToken) {
  * header has to be exactly right: Claude does not honour it on a 200, and the
  * `resource` in the metadata document must match this URL including its path.
  */
-function unauthorized(req, res, owner, repo, description, { invalidToken = false } = {}) {
+function unauthorized(req, res, owner, repo, description, { invalidToken = false, reason = null } = {}) {
   const base = baseUrl(req);
   const prm = `${base}/.well-known/oauth-protected-resource/api/mcp/${owner}/${repo}`;
   const requestId = req?.teamctxReqId || null;
   // A 401 here is a failed connect worth a log line (#285): the reason distinguishes
   // a missing credential from one that was presented and refused (`invalid_token`),
   // which is exactly what told the stale-token case apart. Never the token itself.
-  logConnectFailure({ step: 'POST /api/mcp', status: 401, code: invalidToken ? 'invalid_token' : 'unauthorized', requestId });
+  logConnectFailure({ step: 'POST /api/mcp', status: 401, code: invalidToken ? 'invalid_token' : 'unauthorized', reason, requestId });
   res.statusCode = 401;
   // `invalid_token` says the credential was presented and refused, as opposed to
   // missing, which is what sends a client to refresh and then to sign in again.

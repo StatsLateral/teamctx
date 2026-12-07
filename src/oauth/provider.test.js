@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { TeamctxOAuthProvider, providerFromEnv, oauthConfigStatus, tokenHash, validateClientRegistration, redirectTarget } from './provider.js';
+import { TeamctxOAuthProvider, providerFromEnv, oauthConfigStatus, tokenHash, validateClientRegistration, redirectTarget, OAuthCallbackError, checkGoogleMemberForResource } from './provider.js';
+import { MemberAccessError } from './member-access.js';
 import { __resetMemory, kvGet, kvSet, keys } from './kv.js';
 import { consentPage } from '../views/consent.js';
 
@@ -707,5 +708,77 @@ describe('tokens are hashed, project-bound and reuse-aware', () => {
     // revokeFamily deleted the current pair; the earlier access token survives
     // deletion, so verifyAccessToken must reject it by its revoked family.
     await expectOAuthError(provider.verifyAccessToken(first.access_token), 'invalid_token');
+  });
+});
+
+describe('a Google sign-in is checked against the project before a code is issued', () => {
+  beforeEach(() => __resetMemory());
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function signIn(checkGoogleMember) {
+    const provider = new TeamctxOAuthProvider({
+      githubClientId: 'gh-client', githubClientSecret: 'gh-secret', baseUrl: BASE,
+      googleClientId: 'g-client', googleClientSecret: 'g-secret', checkGoogleMember,
+    });
+    const res = fakeRes();
+    await provider.authorize(CLIENT, {
+      redirectUri: CLIENT.redirect_uris[0], codeChallenge: 'c', state: 's', scopes: ['mcp:tools'],
+      resource: new URL(`${BASE}/api/mcp/Acme/ledger`),
+    }, res);
+    const state = new URL(res.redirectedTo).searchParams.get('state');
+    const bind = cookieValue(res.headers['set-cookie'], 'teamctx_bind');
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (String(url).includes('oauth2.googleapis.com/token')) return { ok: true, json: async () => ({ access_token: 'g' }) };
+      return { ok: true, json: async () => ({ email: 'Priya@Example.com', email_verified: true, name: 'Priya' }) };
+    }));
+    return provider.handleGoogleCallback({ code: 'code', state, bind });
+  }
+
+  it('shows the refusal reason instead of handing the assistant a code that will be refused', async () => {
+    const check = vi.fn(async () => { throw new OAuthCallbackError('member_refused', 'priya@example.com is not on the Acme/ledger roster.'); });
+    await expect(signIn(check)).rejects.toThrow('not on the Acme/ledger roster');
+    expect(check).toHaveBeenCalledWith(expect.objectContaining({
+      googleUser: expect.objectContaining({ email: 'priya@example.com' }),
+      resource: `${BASE}/api/mcp/Acme/ledger`,
+    }));
+  });
+
+  it('carries on to consent when the check passes', async () => {
+    const back = await signIn(vi.fn(async () => {}));
+    expect(back).toMatch(/\/oauth\/consent\?c=/);
+  });
+});
+
+describe('checkGoogleMemberForResource', () => {
+  const user = { email: 'priya@example.com', name: 'Priya' };
+  beforeEach(() => vi.spyOn(console, 'warn').mockImplementation(() => {}));
+  afterEach(() => vi.restoreAllMocks());
+
+  it('turns a refused member into a message for the person and logs only the reason code', async () => {
+    const resolve = vi.fn(async () => { throw new MemberAccessError('priya@example.com is not on the roster.', 'not_on_roster'); });
+    await expect(checkGoogleMemberForResource({ googleUser: user, resource: `${BASE}/api/mcp/Acme/ledger` }, resolve))
+      .rejects.toMatchObject({ code: 'member_refused', message: 'priya@example.com is not on the roster.' });
+    expect(resolve).toHaveBeenCalledWith({ googleUser: user, owner: 'Acme', repo: 'ledger' });
+    const logged = console.warn.mock.calls.flat().join(' ');
+    expect(logged).toContain('not_on_roster');
+    expect(logged).not.toContain('priya');
+  });
+
+  it('passes a member through', async () => {
+    await expect(checkGoogleMemberForResource(
+      { googleUser: user, resource: `${BASE}/api/mcp/Acme/ledger` }, async () => ({}))).resolves.toBeUndefined();
+  });
+
+  it('leaves a resource that is not a project address to the endpoint', async () => {
+    const resolve = vi.fn();
+    await checkGoogleMemberForResource({ googleUser: user, resource: `${BASE}/something/else` }, resolve);
+    await checkGoogleMemberForResource({ googleUser: user, resource: 'not a url' }, resolve);
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it('does not hide an unexpected failure as a refusal', async () => {
+    const boom = new Error('network down');
+    await expect(checkGoogleMemberForResource({ googleUser: user, resource: `${BASE}/api/mcp/Acme/ledger` }, async () => { throw boom; }))
+      .rejects.toBe(boom);
   });
 });

@@ -35,6 +35,15 @@ describe('logConnectFailure', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('adds the reason, reduced to a safe code, so a 401 says why', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    logConnectFailure({ step: 'POST /api/mcp', status: 401, code: 'unauthorized', reason: 'not_on_roster', requestId: 'req_x' });
+    logConnectFailure({ step: 'POST /api/mcp', status: 401, code: 'unauthorized', reason: 'a@b.com secret!', requestId: 'req_y' });
+    expect(warn.mock.calls[0].join(' ')).toContain('(401 unauthorized not_on_roster)');
+    // Anything that is not a plain code cannot carry an address into the log.
+    expect(warn.mock.calls[1].join(' ')).not.toMatch(/[@.! ]b|a@b|secret!/);
+  });
+
   it('omits the code when there is none', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     logConnectFailure({ step: 'POST /api/mcp', status: 401, requestId: 'req_x' });

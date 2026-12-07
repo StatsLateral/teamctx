@@ -153,3 +153,29 @@ describe('the manager signing in with Google', () => {
     expect(r.actor.key).toBe('git:mia@example.com');
   });
 });
+
+describe('each refusal carries a fixed reason code, safe to log', () => {
+  const reasonOf = async (who = 'mia@example.com') => {
+    try { await resolveGoogleMember({ googleUser: google(who), owner: OWNER, repo: REPO }); }
+    catch (e) { return e.reason; }
+    return null;
+  };
+
+  it('names a project that lends nothing', async () => {
+    expect(await reasonOf()).toBe('not_lent');
+  });
+
+  it('names a lent credential GitHub will not read the repo with, with GitHub\'s status', async () => {
+    await lend();
+    mockConfigFetch(CONFIG, { ok: false, status: 401 });
+    expect(await reasonOf()).toBe('config_unreadable_401');
+  });
+
+  it('names an address that is not on the roster, without carrying the address', async () => {
+    await lend();
+    mockConfigFetch();
+    const reason = await reasonOf('stranger@example.com');
+    expect(reason).toBe('not_on_roster');
+    expect(reason).not.toContain('stranger');
+  });
+});
