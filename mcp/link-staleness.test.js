@@ -150,6 +150,63 @@ describe('link-output staleness checks', () => {
     });
   });
 
+  it('does not read again, nor commit, while a recent check is within the cooldown (#248)', async () => {
+    await flow(async ({ call, as }) => {
+      const task = (await call('task_add', { title: 'Design the banner', workstream: 'finance' })).task;
+      const out = await attachWith(call, as, task.id, 'V1');
+      let reads = 0;
+      const readVersion = async () => { reads += 1; return 'V1'; };
+      const run = (now) => runWithActor(PRIYA, () => checkLinkOutputs({ id: task.id, teamctxDir: ROOT, readVersion, now }));
+
+      const first = await run(1_000_000);
+      expect(reads).toBe(1);
+      expect(first.committed).toBe(true);
+      const firstCheckedAt = readChecks(task.id, ROOT)[out.id].checkedAt;
+
+      // A second check a minute later: inside the cooldown, so the file is not
+      // read again, the stored result is returned as is, and nothing is committed.
+      const again = await run(1_000_000 + 60 * 1000);
+      expect(reads).toBe(1);
+      expect(again.committed).toBe(false);
+      expect(again.checks[0].checkedAt).toBe(firstCheckedAt);
+    });
+  });
+
+  it('re-reads past the cooldown but commits only when the verdict moved (#248)', async () => {
+    await flow(async ({ call, as }) => {
+      const task = (await call('task_add', { title: 'Design the banner', workstream: 'finance' })).task;
+      const out = await attachWith(call, as, task.id, 'V1');
+      let reads = 0;
+      const readVersion = async () => { reads += 1; return 'V1'; };
+      const run = (now) => runWithActor(PRIYA, () => checkLinkOutputs({ id: task.id, teamctxDir: ROOT, readVersion, now }));
+
+      await run(2_000_000);
+      const firstCheckedAt = readChecks(task.id, ROOT)[out.id].checkedAt;
+
+      // Six minutes on, past the cooldown: the file is read again, but the marker
+      // still matches, so no new check is written and nothing is committed.
+      const same = await run(2_000_000 + 6 * 60 * 1000);
+      expect(reads).toBe(2);
+      expect(same.committed).toBe(false);
+      expect(same.checks[0].state).toBe('unchanged');
+      expect(readChecks(task.id, ROOT)[out.id].checkedAt).toBe(firstCheckedAt);
+    });
+  });
+
+  it('gives up on a read that runs past the timeout, reporting unknown not unchanged (#248)', async () => {
+    await flow(async ({ call, as }) => {
+      const task = (await call('task_add', { title: 'Design the banner', workstream: 'finance' })).task;
+      await attachWith(call, as, task.id, 'V1');
+      // A connector read that never answers must not hang the pass: it is cut off
+      // and reported honestly, never guessed unchanged.
+      const readVersion = () => new Promise(r => setTimeout(() => r('V1'), 1000));
+      const r = await runWithActor(PRIYA,
+        () => checkLinkOutputs({ id: task.id, teamctxDir: ROOT, readVersion, readTimeoutMs: 10 }));
+      expect(r.checks[0].state).toBe('unknown');
+      expect(r.checks[0].reason).toMatch(/in time/);
+    });
+  });
+
   it('records the result where the page can read it, and reports it through the tool', async () => {
     await flow(async ({ call, as }) => {
       const task = (await call('task_add', { title: 'Design the banner', workstream: 'finance' })).task;
