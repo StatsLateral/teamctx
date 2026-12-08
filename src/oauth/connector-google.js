@@ -102,15 +102,21 @@ export function driveCredsFromConnection(conn, env = process.env) {
   const accessToken = conn?.accessToken || '';
   const refreshToken = conn?.refreshToken || '';
   if (!accessToken && !(clientId && clientSecret && refreshToken)) return { ok: false };
+  // The stored token keeps working until its own expiry, so honour that rather
+  // than forcing a renewal on every use: a repeated staleness check (#248) that
+  // once paid a Google round trip each time now reuses the token it already has.
+  // The record holds expiresAt as an ISO string; the consumer wants epoch ms.
+  const storedExpiry = conn?.expiresAt ? Date.parse(conn.expiresAt) : NaN;
   return {
     ok: true,
     accessToken,
     clientId,
     clientSecret,
     refreshToken,
-    // A refresh token means renew-on-use (0 = already due). A pasted access
-    // token with no way to renew is treated as valid until Google says otherwise.
-    expiresAt: refreshToken ? 0 : (accessToken ? Infinity : 0),
+    // A known expiry is used as-is (renew-on-use once it passes). With no expiry
+    // recorded: a refresh token means renew now (0); a pasted access token with
+    // no way to renew is valid until Google says otherwise.
+    expiresAt: Number.isFinite(storedExpiry) ? storedExpiry : (refreshToken ? 0 : (accessToken ? Infinity : 0)),
   };
 }
 
