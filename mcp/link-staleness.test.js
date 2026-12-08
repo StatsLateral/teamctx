@@ -207,6 +207,23 @@ describe('link-output staleness checks', () => {
     });
   });
 
+  it('saves a token the connector renewed during the read, so the next check need not (#248)', async () => {
+    await flow(async ({ call, as }) => {
+      const task = (await call('task_add', { title: 'Design the banner', workstream: 'finance' })).task;
+      await attachWith(call, as, task.id, 'V1');
+      // The connector renews the access token on the creds object while reading,
+      // as the real Google connector does; the persist hook must then be called.
+      const readVersion = async ({ creds }) => { if (creds) creds.accessToken = 'renewed'; return 'V1'; };
+      let saved = null;
+      const authFor = async ({ connector }) => (connector === 'gdrive'
+        ? { creds: { ok: true, accessToken: 'stale' }, via: 'project', persist: async () => { saved = 'renewed'; } }
+        : null);
+      await runWithActor(PRIYA,
+        () => checkLinkOutputs({ id: task.id, teamctxDir: ROOT, readVersion, authFor }));
+      expect(saved).toBe('renewed');
+    });
+  });
+
   it('records the result where the page can read it, and reports it through the tool', async () => {
     await flow(async ({ call, as }) => {
       const task = (await call('task_add', { title: 'Design the banner', workstream: 'finance' })).task;

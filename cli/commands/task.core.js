@@ -713,6 +713,9 @@ export async function checkLinkOutputs({ id, teamctxDir, projectDir, actor, env,
       () => readVersion({ connector: link.connector, url: link.url, itemId: link.itemId, env, creds: picked?.creds }),
       readTimeoutMs,
     );
+    // Keep a token the connector renewed mid-read, so the next check does not
+    // renew it again (#248). Best-effort: a hosted-only hook, absent on the CLI.
+    if (picked?.persist) { try { await picked.persist(); } catch { /* not saving only costs a later renewal */ } }
 
     let state; let reason = null;
     if (!baseline) { state = 'unknown'; reason = 'no version was recorded when this file was attached'; }

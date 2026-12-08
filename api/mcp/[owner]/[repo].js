@@ -6,7 +6,7 @@ import { providerFromEnv } from '../../../src/oauth/provider.js';
 import {
   readPersonalKey, readProjectKeys, pickProjectKey, recordConnectedProject,
 } from '../../../src/oauth/ai-keys.js';
-import { pickConnection } from '../../../src/oauth/connectors.js';
+import { pickConnection, updateConnectionToken } from '../../../src/oauth/connectors.js';
 import { driveCredsFromConnection } from '../../../src/oauth/connector-google.js';
 import { baseUrlFrom } from '../../../src/base-url.js';
 import { connectorAddressPage } from '../../../src/views/connect.js';
@@ -333,10 +333,27 @@ export default async function handler(req, res) {
     // The fallback is matched by address; managerFallbackEmail resolves the
     // primary manager's key to one (or null), never the raw key pickConnection
     // could not match.
-    const conn = await pickConnection({ email: callerEmail, provider: connector, owner, repo, primaryEmail: managerFallbackEmail(readConfig()) });
+    const primaryEmail = managerFallbackEmail(readConfig());
+    const conn = await pickConnection({ email: callerEmail, provider: connector, owner, repo, primaryEmail });
     if (!conn) return null;
     const creds = driveCredsFromConnection(conn);
-    return creds?.ok ? { creds, via: conn.via } : null;
+    if (!creds?.ok) return null;
+    // The connector may renew the access token while reading; save it back so the
+    // next check reuses it rather than renewing again (#248). Write to whichever
+    // account answered — the caller's own, or the shared primary manager's.
+    const ownerEmail = conn.via === 'own' ? callerEmail : primaryEmail;
+    const before = creds.accessToken;
+    const persist = async () => {
+      if (!ownerEmail || !creds.accessToken || creds.accessToken === before) return;
+      if (!Number.isFinite(creds.expiresAt)) return;
+      try {
+        await updateConnectionToken({
+          email: ownerEmail, provider: connector,
+          accessToken: creds.accessToken, expiresAt: new Date(creds.expiresAt).toISOString(),
+        });
+      } catch { /* a renewed token not saved only costs the next check a renewal */ }
+    };
+    return { creds, via: conn.via, persist };
   };
 
   // The deployment's own address, carried through so the handlers can hand out

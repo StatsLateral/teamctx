@@ -3,10 +3,31 @@ import { __resetMemory, __resetSecrets, __dumpMemory, kvGet, keys } from './kv.j
 import {
   readConnection, writeConnection, removeConnection, connectionsFor, pickConnection,
   shareConnection, unshareConnection, connectionSharedWith, connectorSharesBy,
-  disconnectConnection,
+  disconnectConnection, updateConnectionToken,
 } from './connectors.js';
 
 beforeEach(() => { __resetMemory(); __resetSecrets(); });
+
+describe('saving a renewed access token (#248)', () => {
+  it('updates the token and expiry but leaves the refresh token, account and connect time', async () => {
+    await writeConnection({ email: 'p@a.com', provider: 'gdrive', accessToken: 'old', refreshToken: 'rt', account: 'p@a.com', expiresAt: 'T0' });
+    const before = await readConnection({ email: 'p@a.com', provider: 'gdrive' });
+    const wrote = await updateConnectionToken({ email: 'P@A.com', provider: 'gdrive', accessToken: 'fresh', expiresAt: 'T1' });
+    expect(wrote).toBe(true);
+    const after = await readConnection({ email: 'p@a.com', provider: 'gdrive' });
+    expect(after).toMatchObject({ accessToken: 'fresh', expiresAt: 'T1', refreshToken: 'rt', account: 'p@a.com', connectedAt: before.connectedAt });
+  });
+
+  it('is a no-op when there is no connection, so a check never resurrects one', async () => {
+    expect(await updateConnectionToken({ email: 'nobody@a.com', provider: 'gdrive', accessToken: 'x', expiresAt: 'T' })).toBe(false);
+    expect(await readConnection({ email: 'nobody@a.com', provider: 'gdrive' })).toBeNull();
+  });
+
+  it('does not write when the token is unchanged', async () => {
+    await writeConnection({ email: 'p@a.com', provider: 'gdrive', accessToken: 'same', refreshToken: 'rt' });
+    expect(await updateConnectionToken({ email: 'p@a.com', provider: 'gdrive', accessToken: 'same', expiresAt: 'T' })).toBe(false);
+  });
+});
 
 describe('a person\'s own connection', () => {
   it('reads back what was written', async () => {
@@ -88,6 +109,18 @@ describe('disconnecting a connection fully', () => {
     const { removed, connection } = await disconnectConnection({ email: 'p@a.com', provider: 'gdrive' });
     expect(removed).toBe(false);
     expect(connection).toBeNull();
+  });
+
+  it('does not bring an old share back when the same account reconnects (#248)', async () => {
+    // Shares cleared on disconnect must stay cleared: reconnecting the account
+    // starts it unshared, so a project cannot silently regain the connection.
+    await writeConnection({ email: 'boss@a.com', provider: 'gdrive', accessToken: 'at', refreshToken: 'rt' });
+    await shareConnection({ owner: 'o', repo: 'r', email: 'boss@a.com', provider: 'gdrive' });
+    await disconnectConnection({ email: 'boss@a.com', provider: 'gdrive' });
+
+    await writeConnection({ email: 'boss@a.com', provider: 'gdrive', accessToken: 'at2', refreshToken: 'rt2' });
+    expect(await connectionSharedWith({ owner: 'o', repo: 'r', email: 'boss@a.com', provider: 'gdrive' })).toBe(false);
+    expect(await connectorSharesBy('boss@a.com')).toEqual([]);
   });
 });
 
