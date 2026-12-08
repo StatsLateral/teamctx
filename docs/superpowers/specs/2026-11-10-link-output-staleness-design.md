@@ -172,6 +172,25 @@ drawer offers the manager a one-step prompt to `task_reopen` and review the new 
 call, made deliberately. v1 ships the flag and the surfacing; reopening reuses the path that
 already exists.
 
+## What sharing a connection exposes (and to whom)
+
+The hosted check reads through a connection: the caller's own, or — as a fallback — one the
+primary manager shared with the project (built in the connector layer, #339). Both this spec and
+the Settings copy state the consequences plainly:
+
+- **Metadata, never contents.** A check learns only whether the connected account can open the
+  linked file and the file's current version marker (for Drive, its `modifiedTime`) — never the
+  file's bytes. It reads one thing to answer one question: did this change since it was approved?
+- **The fallback is reachable by members in scope.** Any member who can reach a task can attach or
+  check a link on it, and so can learn whether the manager's shared connection opens that file and
+  when it last changed — even a file that member could not open with their own account. The manager
+  shares the connection for exactly this; it is a deliberate, per-project grant, undone by
+  disconnecting or unsharing.
+- **A `github:`-only primary manager gives no fallback.** `managerFallbackEmail` resolves a manager
+  *key* to an email address; a manager identified only by a GitHub id has no address to match a
+  shared connection against, so there is simply no fallback — the check falls to the caller's own
+  connection, or reports `unknown`. It fails safe, never to someone else's connection.
+
 ## What this cannot do (stated plainly)
 
 - **Title-only sharing links** have no resolvable reference (we refuse to store the tokenised URL
