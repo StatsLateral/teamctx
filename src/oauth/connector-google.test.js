@@ -128,6 +128,15 @@ describe('driveCredsFromConnection', () => {
     expect(creds.expiresAt).toBe(0);
   });
 
+  it('honours a recorded expiry so a still-valid token is reused, not refreshed every check (#248)', () => {
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    const creds = driveCredsFromConnection({ accessToken: 'at', refreshToken: 'rt', expiresAt }, ENV);
+    // The consumer compares Date.now() against epoch ms, so the ISO expiry is
+    // parsed to ms and a token good for another 30 minutes is not renewed yet.
+    expect(creds.expiresAt).toBe(Date.parse(expiresAt));
+    expect(creds.expiresAt).toBeGreaterThan(Date.now());
+  });
+
   it('carries the sign-in client, not the CLI GDRIVE_* client', () => {
     const creds = driveCredsFromConnection(
       { accessToken: 'at', refreshToken: 'rt' },

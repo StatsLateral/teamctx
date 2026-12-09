@@ -69,7 +69,10 @@ written to your repo.</p>
 <p class="muted">Connect a cloud drive once, then share it with the projects you
 choose. teamctx uses it only to check whether a file you linked has changed —
 never its contents. On a project where you are the primary manager, a connection
-you share is the fallback for members who have not connected one of their own.
+you share is the fallback for members who have not connected one of their own —
+so any member working a task there can check a link through your connection and
+learn whether it opens that file and when it last changed (never its contents),
+even a file they could not open themselves.
 Disconnecting removes teamctx's copy of the grant; it stays active in your Google
 account until you remove it there, under Google &rarr; Security &rarr; Third-party access.</p>
 ${connectors.map(c => `

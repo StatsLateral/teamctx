@@ -7,7 +7,7 @@ import {
   readProject, readConfig, readTree, listTasks, readTask, writeTask, deleteTask,
   readWorkstream, readContributions,
   writeTaskFile, readTaskFile, taskFilePath, taskFileExists,
-  writeOutput, listOutputs, writeOutputFile, listChanges, prepareChanges, writeChange, appendContribution, writeQueueItem, readApprovals, listQueue, listRejected,
+  writeOutput, listOutputs, writeOutputFile, writeCheck, readChecks, listChanges, prepareChanges, writeChange, appendContribution, writeQueueItem, readApprovals, listQueue, listRejected,
   writeTree, writeTreeMd, deleteTaskFile, withCounters,
 } from '../../src/storage.js';
 import { applyOps } from '../../src/ops.js';
@@ -23,7 +23,7 @@ import { announceQueued } from '../../src/slack-notify.js';
 import { TaskWithoutWorkstreamError } from '../../src/numbering.js';
 import { cleanExternal, addExternal, removeExternal } from '../../src/external-links.js';
 import { validateFileOutput, FileOutputError, MAX_OUTPUT_FILE_BYTES } from '../../src/file-output.js';
-import { validateLinkOutput } from '../../src/link-output.js';
+import { validateLinkOutput, readVersionKey } from '../../src/link-output.js';
 import { recordSources } from '../../src/sources.js';
 
 /**
@@ -595,13 +595,23 @@ export async function saveFileOutputs({
  */
 export async function saveLinkOutput({
   id, connector, url, title, version, prompt, notes, basedOn, source,
-  teamctxDir, projectDir, actor,
+  teamctxDir, projectDir, actor, authFor = null,
 } = {}) {
   const config = readConfig(teamctxDir);
   const { task } = findTask(id, teamctxDir);
   assertNotAccepted(task, teamctxDir);
   assertNotArchived(task);
   const link = validateLinkOutput({ connector, url, title, version });
+  // The connector's own version marker, read now so a later staleness check
+  // (#248) has something machine-comparable. Best-effort: absent if it cannot
+  // be read, and never a reason to fail the attach. On the hosted server the
+  // credential comes from the attacher's connected account (`authFor`); on the
+  // command line there is none, and readVersionKey falls back to `.env.local`.
+  const picked = authFor ? await authFor({ connector: link.connector }) : null;
+  const versionKey = await readVersionKey({
+    connector: link.connector, url: link.url, itemId: link.itemId, creds: picked?.creds,
+  });
+  if (versionKey) link.versionKey = versionKey;
   const saved = listOutputs(task.id, teamctxDir);
   if (basedOn && !saved.some(o => o.id === basedOn)) {
     throw new Error(`no output "${basedOn}" on task ${task.key || task.id} to build on`);
@@ -626,6 +636,116 @@ export async function saveLinkOutput({
   writeOutput(output, teamctxDir);
   const git = await commitAndPush(config, `output: ${me} linked ${output.id} on ${task.id}`, projectDir);
   return { output, task, ...git };
+}
+
+/**
+ * Check whether the files behind a task's link outputs have changed (#248).
+ *
+ * For each link output, read the connector's current version marker and compare
+ * it to the one that was blessed at acceptance (`approvedVersionKey`), or, before
+ * acceptance, to the one recorded when it was attached. The result is written to
+ * the per-output check store, which the page renders as a badge.
+ *
+ * This runs where a connector credential lives — the member's machine — so it is
+ * the member (usually whoever attached the file) who refreshes the status, not
+ * the manager viewing the page. Honest about reach: an output with no recorded
+ * marker, or a file this caller cannot read now, is `unknown` with a reason,
+ * never a guessed `unchanged`.
+ *
+ * Deliberately frugal (#248): an output read within `CHECK_COOLDOWN_MS` is not
+ * read again — its last result stands — so a burst of checks cannot hammer the
+ * connector; each read is bounded by `CHECK_READ_TIMEOUT_MS` so one slow file
+ * cannot hang the whole pass; and a check is written and committed only when its
+ * verdict actually moved, so re-checking an unchanged file adds no commit.
+ */
+const CHECK_COOLDOWN_MS = 5 * 60 * 1000;
+const CHECK_READ_TIMEOUT_MS = 10 * 1000;
+const CHECK_TIMED_OUT = Symbol('check-read-timed-out');
+
+async function readVersionWithTimeout(read, ms) {
+  let timer;
+  const timeout = new Promise((res) => { timer = setTimeout(() => res(CHECK_TIMED_OUT), ms); });
+  try {
+    return await Promise.race([Promise.resolve().then(read).catch(() => null), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// A check's verdict, ignoring the metadata (who ran it, when) that moves every
+// time: two with the same of these are the same result and need no new commit.
+function sameCheckResult(a, b) {
+  return !!a && !!b && a.state === b.state && a.observed === (b.observed ?? null)
+    && a.baseline === b.baseline && a.basis === b.basis;
+}
+
+export async function checkLinkOutputs({ id, teamctxDir, projectDir, actor, env, readVersion = readVersionKey, authFor = null, now = Date.now(), readTimeoutMs = CHECK_READ_TIMEOUT_MS } = {}) {
+  const config = readConfig(teamctxDir);
+  const { task } = findTask(id, teamctxDir);
+  const links = listOutputs(task.id, teamctxDir).filter(o => o.kind === 'link');
+  const approval = acceptancesOf(task, teamctxDir)[0];
+  const approvedKeys = approval?.approvedVersionKeys || {};
+  const prior = readChecks(task.id, teamctxDir);
+  const resolved = actor || await resolveActor({ config, cwd: projectDir });
+  const me = await resolveDisplayName({ actor: resolved, config, teamctxDir });
+  const by = { key: resolved?.key || null, name: me };
+  const checkedAt = new Date(now).toISOString();
+
+  const checks = [];
+  let changed = false;
+  for (const o of links) {
+    const was = prior[o.id] || null;
+    // Rate limit (#248): an output checked within the cooldown is left as it is,
+    // its last verdict returned rather than re-read.
+    if (was && was.checkedAt && (now - Date.parse(was.checkedAt)) < CHECK_COOLDOWN_MS) {
+      checks.push(was);
+      continue;
+    }
+    const link = o.link || {};
+    const approvedKey = approvedKeys[o.id] || null;
+    const baseline = approvedKey || link.versionKey || null;
+    const basis = approvedKey ? 'approved' : (link.versionKey ? 'attached' : null);
+    // Which connected account reads the file: on the hosted server the caller's
+    // own, or the primary manager's as a fallback (#248); null on the command
+    // line, where readVersion falls back to a local `.env.local` credential.
+    const picked = authFor ? await authFor({ connector: link.connector }) : null;
+    const observed = await readVersionWithTimeout(
+      () => readVersion({ connector: link.connector, url: link.url, itemId: link.itemId, env, creds: picked?.creds }),
+      readTimeoutMs,
+    );
+    // Keep a token the connector renewed mid-read, so the next check does not
+    // renew it again (#248). Best-effort: a hosted-only hook, absent on the CLI.
+    if (picked?.persist) { try { await picked.persist(); } catch { /* not saving only costs a later renewal */ } }
+
+    let state; let reason = null;
+    if (!baseline) { state = 'unknown'; reason = 'no version was recorded when this file was attached'; }
+    else if (observed === CHECK_TIMED_OUT) { state = 'unknown'; reason = 'the file could not be read in time — the connected account did not answer'; }
+    else if (observed == null) { state = 'unknown'; reason = 'the file could not be read now — it needs a connected account that can open it'; }
+    else state = observed === baseline ? 'unchanged' : 'changed';
+
+    const check = {
+      task: task.id, output: o.id, title: o.title || null, state, basis, baseline,
+      observed: observed === CHECK_TIMED_OUT ? null : (observed ?? null), ...(reason ? { reason } : {}),
+      // Whose connection answered — own or the project's — so a verdict built on
+      // it stays traceable. Null when nothing read it.
+      ...(picked?.via ? { via: picked.via } : {}), checkedAt, by,
+    };
+    // Only persist and commit a check whose verdict moved: re-checking a file
+    // that has not changed must not write an identical check nor commit (#248).
+    if (sameCheckResult(check, was)) {
+      checks.push(was);
+    } else {
+      writeCheck(check, teamctxDir);
+      checks.push(check);
+      changed = true;
+    }
+  }
+
+  let git = { committed: false, pushed: false };
+  if (changed) {
+    git = await commitAndPush(config, `checks: ${me} checked link output(s) on ${task.id}`, projectDir);
+  }
+  return { task, checks, ...git };
 }
 
 /**

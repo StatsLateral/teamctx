@@ -74,6 +74,24 @@ export async function writeConnection({ email, provider, accessToken, refreshTok
   return record;
 }
 
+/**
+ * Save back an access token the connector renewed while reading (#248), so the
+ * next read reuses it instead of spending another round trip to renew. Touches
+ * only the token and its expiry — the refresh token, account and connectedAt
+ * stand — and is a no-op when there is no connection to update, so a check never
+ * creates or resurrects one. Returns whether it wrote.
+ */
+export async function updateConnectionToken({ email, provider, accessToken, expiresAt } = {}) {
+  if (!email || !provider || !accessToken) return false;
+  const rec = await kvGet(keys.connectorToken(norm(email), provider));
+  if (!rec || !rec.accessToken) return false;
+  if (rec.accessToken === accessToken) return false;
+  await kvSet(keys.connectorToken(norm(email), provider), {
+    ...rec, accessToken, expiresAt: expiresAt || rec.expiresAt,
+  });
+  return true;
+}
+
 /** Remove a person's connection for one provider. Returns whether one was there. */
 export async function removeConnection({ email, provider } = {}) {
   if (!email || !provider) return false;
