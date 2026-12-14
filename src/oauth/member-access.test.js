@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { __resetMemory, kvSet, keys } from './kv.js';
 import { resolveGoogleMember, MemberAccessError } from './member-access.js';
+import { lentAccessBroken } from './repo-access.js';
 
 const OWNER = 'acme';
 const REPO = 'ledger';
@@ -81,7 +82,7 @@ describe('a member who signed in with Google', () => {
   it('is refused when the project has lent nothing', async () => {
     mockConfigFetch();
     await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO }))
-      .rejects.toThrow(/has not lent GitHub access/);
+      .rejects.toThrow(/has not turned on GitHub access/);
   });
 
   it('cannot reach a project other than the one the credential was lent to', async () => {
@@ -91,7 +92,7 @@ describe('a member who signed in with Google', () => {
     await lend();
     const fetchMock = mockConfigFetch();
     await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: 'secrets' }))
-      .rejects.toThrow(/has not lent GitHub access/);
+      .rejects.toThrow(/has not turned on GitHub access/);
     expect(fetchMock, 'no repo should be read at all').not.toHaveBeenCalled();
   });
 
@@ -104,11 +105,30 @@ describe('a member who signed in with Google', () => {
       .rejects.toThrow(MemberAccessError);
   });
 
-  it('says so plainly when the lent credential has stopped working', async () => {
+  it('says plainly that the project, not their own sign-in, is at fault when the lent credential has stopped working', async () => {
     await lend();
     mockConfigFetch(CONFIG, { ok: false, status: 401 });
     await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO }))
-      .rejects.toThrow(/can no longer read/);
+      .rejects.toThrow(/access to GitHub has lapsed/);
+  });
+
+  it('names the manager to ask when the lent record records who lent it', async () => {
+    await kvSet(keys.projectGhCred(OWNER, REPO), { token: 'ghp-project', lentById: '1001', lentByLogin: 'manager', lentByEmail: 'ada@example.com' });
+    mockConfigFetch(CONFIG, { ok: false, status: 401 });
+    await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO }))
+      .rejects.toThrow(/ada@example\.com/);
+  });
+
+  it('records the lapse so the manager can be told, and clears it once a read goes through', async () => {
+    await lend();
+    // A refusal records the lapse.
+    mockConfigFetch(CONFIG, { ok: false, status: 401 });
+    await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO })).rejects.toThrow();
+    expect(await lentAccessBroken(OWNER, REPO)).toBeTruthy();
+    // A later read that succeeds clears it — the lapse is over.
+    mockConfigFetch();
+    await resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO });
+    expect(await lentAccessBroken(OWNER, REPO)).toBe(null);
   });
 });
 

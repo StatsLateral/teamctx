@@ -1,4 +1,4 @@
-import { projectRepoToken } from './repo-access.js';
+import { projectRepoCredential, flagLentAccessBroken, clearLentAccessBroken } from './repo-access.js';
 import { githubIdsFor } from './ai-keys.js';
 import { memberByEmail } from '../../cli/commands/member.core.js';
 import { actorFromMember } from '../actor.js';
@@ -56,16 +56,36 @@ export async function readConfigJson({ owner, repo, token, ref }) {
 }
 
 export async function resolveGoogleMember({ googleUser, owner, repo }) {
-  const token = await projectRepoToken(owner, repo);
-  if (!token) {
+  const cred = await projectRepoCredential(owner, repo);
+  if (!cred) {
     throw new MemberAccessError(
-      `${owner}/${repo} has not lent GitHub access, so it cannot accept members without a GitHub account yet. `
-      + 'The manager can turn this on from the teamctx settings page.', 'not_lent');
+      `This project (${owner}/${repo}) has not turned on GitHub access, so it cannot yet sign in a member who has no GitHub account. `
+      + "Ask the project's manager to turn it on from the teamctx settings page, then try again.", 'not_lent');
   }
+  const token = cred.token;
 
   // Always the default branch, never a ref the caller names. A removed member
   // could otherwise point at an old branch where they are still listed.
-  const config = await readConfigJson({ owner, repo, token });
+  let config;
+  try {
+    config = await readConfigJson({ owner, repo, token });
+  } catch (e) {
+    // A lent OAuth token GitHub has stopped honouring (401/404) locks out every
+    // member at once, and only the manager can fix it (#364). Record it so the
+    // manager is told, and tell the member plainly that the fault is on the
+    // project's side — not their own sign-in — and who can renew it.
+    if (cred.via === 'lent' && /^config_unreadable_(401|404)$/.test(e.reason || '')) {
+      await flagLentAccessBroken(owner, repo, e.reason.endsWith('404') ? 404 : 401);
+      const lender = cred.lent?.lentByEmail;
+      throw new MemberAccessError(
+        "This project's access to GitHub has lapsed, so it cannot check who is on the team right now. "
+        + `Ask ${lender || "the project's manager"} to renew it on the teamctx settings page, then try again.`,
+        e.reason);
+    }
+    throw e;
+  }
+  // A read went through on the lent credential, so any lapse it had is over.
+  if (cred.via === 'lent') await clearLentAccessBroken(owner, repo);
 
   // An email address is the one identity every surface can agree on: a clone
   // reads it from `git config`, and Google hands it over verified. So a Google
