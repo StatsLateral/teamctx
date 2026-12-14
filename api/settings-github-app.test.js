@@ -205,4 +205,13 @@ describe('the settings page', () => {
     expect(r.body).toContain('org/secret-repo');
     expect(r.body).toContain('Stop using the App');
   });
+
+  it('warns the manager when a lent credential has lapsed (#364)', async () => {
+    await signIn();
+    await kvSet(keys.lentProjects('7'), { projects: ['acme/ledger'] });
+    await kvSet(keys.projectLentBroken('acme', 'ledger'), { status: 401, at: 'now' });
+    const r = await withGithub(() => req('/settings', { cookies: { teamctx_sid: 's' } }), stubRepos);
+    expect(r.body).toContain('GitHub has stopped honouring the access you lent');
+    expect(r.body).toContain('acme/ledger');
+  });
 });

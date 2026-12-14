@@ -613,7 +613,7 @@ async function renderSettings(req, res, user, { newAgent = null } = {}) {
     : [];
   if (newAgent) res.setHeader('Cache-Control', 'no-store');
   res.send(settingsPage({
-    user, hasKey: !!existing, shared, lent, repos, agents, newAgent, slack, appConfigured, installed, connectors,
+    user, hasKey: !!existing, shared, lent, brokenLent, repos, agents, newAgent, slack, appConfigured, installed, connectors,
     connected: req.query.connected ? String(req.query.connected) : null,
     disconnected: req.query.disconnected ? String(req.query.disconnected) : null,
     secretsMissing: isPersistent() && !secretsConfigured(),
