@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Say when a project's lent GitHub access has lapsed.** When the token a
+  project lends stops working — GitHub revokes or rotates it — a member who
+  signs in without a GitHub account is now told plainly that the project's
+  access has lapsed and to ask the manager to renew it, instead of wording that
+  reads as their own sign-in failing. The manager is shown the lapse in
+  `get_status`, as a banner on the project page, and in the settings lending
+  controls, until access is lent again — so it is caught rather than discovered
+  one locked-out member at a time. The durable fix for the token itself is the
+  GitHub App path (#110); this surfaces the legacy lent path's failures (#364).
 - **Attach a file to a task straight from a download URL.** The new
   `attach_file_from_url` MCP tool takes a direct http/https URL whose bytes are
   the file, fetches them server-side, and stores a copy as a task output — so a
