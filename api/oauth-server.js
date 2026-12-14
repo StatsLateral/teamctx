@@ -17,7 +17,7 @@ import { projectKeyDecision } from '../src/oauth/project-key-decision.js';
 import { managersOf } from '../src/managers.js';
 import { matchesActor, managerKeys } from '../src/review.js';
 import { readConfigJson } from '../src/oauth/member-access.js';
-import { projectRepoToken, projectLendsAccess } from '../src/oauth/repo-access.js';
+import { projectRepoToken, projectLendsAccess, clearLentAccessBroken, lentAccessBroken } from '../src/oauth/repo-access.js';
 import { githubAppConfigured, githubAppInstallUrl, installationForRepo } from '../src/oauth/github-app.js';
 import {
   readPersonalKey, writePersonalKey, addProjectKey, removeProjectKey, projectsKeyedBy,
@@ -577,6 +577,13 @@ async function renderSettings(req, res, user, { newAgent = null } = {}) {
     ...(user.id ? (await kvGet(keys.lentProjects(user.id)))?.projects || [] : []),
     ...(user.email ? (await kvGet(keys.lentByAddress(user.email)))?.projects || [] : []),
   ])].sort();
+  // Of those, the ones GitHub has stopped honouring (#364), so the lender is
+  // warned and prompted to renew. Best-effort per project; a read that fails
+  // just leaves that one unflagged.
+  const brokenLent = (await Promise.all(lent.map(async (slug) => {
+    const [o, r] = slug.split('/');
+    return (await lentAccessBroken(o, r).catch(() => null)) ? slug : null;
+  }))).filter(Boolean);
   const agents = await agentsFor(user);
   const slack = await slackFor(user, repos);
   // Which of the projects this person can see are on the GitHub App (#110), for
@@ -1271,6 +1278,9 @@ app.post('/settings/lend', async (req, res) => {
     // managers are identified by email, and a GitHub id says nothing about one.
     token: user.token, lentById: user.id, lentByLogin: user.login, lentByEmail: user.email || null,
   });
+  // A fresh token clears any recorded lapse (#364), so the manager's banner and
+  // get_status flag go away as soon as access is renewed.
+  await clearLentAccessBroken(ref.owner, ref.repo);
   const list = (await kvGet(keys.lentProjects(user.id)))?.projects || [];
   if (!list.includes(slug)) await kvSet(keys.lentProjects(user.id), { projects: [...list, slug] });
   const byAddress = (await kvGet(keys.lentByAddress(user.email)))?.projects || [];
@@ -1296,6 +1306,8 @@ app.post('/settings/unlend', async (req, res) => {
   );
   if (existing && !mine) return backToSettings(res, 'That access was lent by someone else.');
   await kvSet(keys.projectGhCred(ref.owner, ref.repo), null);
+  // No lent credential left to be broken, so drop any recorded lapse (#364).
+  await clearLentAccessBroken(ref.owner, ref.repo);
   const lender = existing?.lentById || user.id;
   if (lender) {
     const list = (await kvGet(keys.lentProjects(lender)))?.projects || [];
@@ -1848,6 +1860,9 @@ app.get('/project/:owner/:repo', async (req, res) => {
       // from, which is the one thing that tells a reader where it came from.
       origin: baseUrlFor(req),
       note: asked.ws && !known ? 'That part of the work is not here, or not yours to see.' : null,
+      // Warn a manager their lent GitHub access has lapsed (#364). Hosted-store
+      // read, so best-effort: a warning that fails to load never fails the page.
+      lentAccessBroken: await lentAccessBroken(owner, repo).catch(() => null),
     }));
   } catch (e) {
     if (await recoverStaleSignIn(req, res, e, { owner, repo })) return;
