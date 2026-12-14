@@ -344,6 +344,22 @@ describe('getting there', () => {
       expect(body).not.toMatch(/Bad credentials/);
     });
 
+    it('records the lapse on the project, so the manager is shown it (#364)', async () => {
+      await lend();
+      repo.prefetchError = BAD;
+      await visit('/project/acme/ledger', MEMBER_GOOGLE);
+      const marker = await kvGet(keys.projectLentBroken('acme', 'ledger'));
+      expect(marker?.status).toBe(401);
+    });
+
+    it('clears a recorded lapse once the lent credential reads again (#364)', async () => {
+      await lend();
+      await kvSet(keys.projectLentBroken('acme', 'ledger'), { status: 401, at: 'earlier' });
+      repo.prefetchError = null; // the lent read now goes through
+      await visit('/project/acme/ledger', MEMBER_GOOGLE);
+      expect(await kvGet(keys.projectLentBroken('acme', 'ledger'))).toBe(null);
+    });
+
     it('sends a GitHub sign-in through sign-in again and back to the page, rather than stopping at an error', async () => {
       repo.prefetchError = BAD;
       await kvSet(keys.session('s'), MANAGER);
