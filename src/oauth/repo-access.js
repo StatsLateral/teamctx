@@ -16,7 +16,7 @@
  * this resolves to exactly the legacy token, so it is a no-op for every existing
  * deployment.
  */
-import { kvGet, keys } from './kv.js';
+import { kvGet, kvSet, keys } from './kv.js';
 import { installationTokenFor } from './github-app.js';
 
 /**
@@ -66,4 +66,33 @@ export async function projectLendsAccess(owner, repo) {
   const installation = await kvGet(keys.projectInstallation(owner, repo));
   if (installation?.installationId) return true;
   return !!(await kvGet(keys.projectGhCred(owner, repo)))?.token;
+}
+
+/**
+ * The legacy lent OAuth token is a user token that GitHub can revoke out from
+ * under us (its per-user, per-app token cap rotates old tokens away as the
+ * manager signs in again). When a read made with it is refused, we record that
+ * here so the manager is told lending has lapsed instead of every member quietly
+ * being locked out (#364). The marker is specific to the lent path; an App
+ * installation (#110) mints fresh tokens and owns its own failure handling.
+ */
+
+/** Record that a project's lent credential was refused by GitHub (401/404). */
+export async function flagLentAccessBroken(owner, repo, status) {
+  await kvSet(keys.projectLentBroken(owner, repo), { status: status || null, at: new Date().toISOString() });
+}
+
+/** The lapsed-lending marker for a project, or null. `{ status, at }`. */
+export async function lentAccessBroken(owner, repo) {
+  return (await kvGet(keys.projectLentBroken(owner, repo))) || null;
+}
+
+/**
+ * Clear the lapsed-lending marker. A no-op (no write) when none is set, so a
+ * successful read on a healthy project does not churn the store.
+ */
+export async function clearLentAccessBroken(owner, repo) {
+  if (await kvGet(keys.projectLentBroken(owner, repo))) {
+    await kvSet(keys.projectLentBroken(owner, repo), null);
+  }
 }

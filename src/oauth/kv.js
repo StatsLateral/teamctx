@@ -456,6 +456,13 @@ export const keys = {
   repoState: (viewer, owner, repo) => `teamctx:repo-state:${String(viewer).toLowerCase()}:${slug(owner, repo)}`,
   projectGhCred: (owner, repo) => `teamctx:ghcred:project:${slug(owner, repo)}`,
   /**
+   * Set when a read made with a project's lent OAuth credential is refused by
+   * GitHub (401/404), so the manager can be shown that lending has lapsed (#364).
+   * Holds `{ status, at }`, never a token. Cleared on a successful lent read and
+   * whenever access is lent or withdrawn again.
+   */
+  projectLentBroken: (owner, repo) => `teamctx:lentbroken:project:${slug(owner, repo)}`,
+  /**
    * A project reached through a GitHub App installation (#110) instead of a lent
    * OAuth token: the installation id and who installed it, never a token — tokens
    * are minted on demand and expire in an hour. Preferred over `projectGhCred`.

@@ -7,17 +7,20 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const kvStore = new Map();
 const kvGet = vi.fn(async (key) => (kvStore.has(key) ? kvStore.get(key) : null));
+const kvSet = vi.fn(async (key, value) => { if (value === null) kvStore.delete(key); else kvStore.set(key, value); });
 vi.mock('./kv.js', () => ({
   kvGet,
+  kvSet,
   keys: {
     projectInstallation: (o, r) => `install:${o}/${r}`,
     projectGhCred: (o, r) => `cred:${o}/${r}`,
+    projectLentBroken: (o, r) => `lentbroken:${o}/${r}`,
   },
 }));
 const installationTokenFor = vi.fn(async (id) => (id === 'bad' ? null : `ghs_${id}`));
 vi.mock('./github-app.js', () => ({ installationTokenFor }));
 
-const { projectRepoCredential, projectRepoToken, projectLendsAccess } = await import('./repo-access.js');
+const { projectRepoCredential, projectRepoToken, projectLendsAccess, flagLentAccessBroken, lentAccessBroken, clearLentAccessBroken } = await import('./repo-access.js');
 
 beforeEach(() => {
   kvStore.clear();
@@ -72,5 +75,30 @@ describe('projectLendsAccess', () => {
     expect(await projectLendsAccess('a', 'b')).toBe(true);
     kvStore.clear();
     expect(await projectLendsAccess('a', 'b')).toBe(false);
+  });
+});
+
+describe('the lapsed-lending marker (#364)', () => {
+  it('records a refusal with its status, and reads back', async () => {
+    await flagLentAccessBroken('a', 'b', 401);
+    const marker = await lentAccessBroken('a', 'b');
+    expect(marker.status).toBe(401);
+    expect(marker.at).toMatch(/^\d{4}-\d\d-\d\d/);
+  });
+
+  it('is null when nothing is recorded', async () => {
+    expect(await lentAccessBroken('a', 'b')).toBe(null);
+  });
+
+  it('clears a recorded marker', async () => {
+    await flagLentAccessBroken('a', 'b', 404);
+    await clearLentAccessBroken('a', 'b');
+    expect(await lentAccessBroken('a', 'b')).toBe(null);
+  });
+
+  it('does not write when clearing a marker that is not set', async () => {
+    kvSet.mockClear();
+    await clearLentAccessBroken('a', 'b');
+    expect(kvSet).not.toHaveBeenCalled();
   });
 });
