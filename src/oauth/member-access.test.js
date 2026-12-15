@@ -112,11 +112,26 @@ describe('a member who signed in with Google', () => {
       .rejects.toThrow(/access to GitHub has lapsed/);
   });
 
-  it('names the manager to ask when the lent record records who lent it', async () => {
+  it("points at the manager, and never leaks the lender's address, even when the lent record holds one", async () => {
+    // Thrown before the roster check, so any Google account trying to join a
+    // lapsed project would see this — the lender's email must not be in it, and
+    // the lender is not necessarily the manager anyway.
     await kvSet(keys.projectGhCred(OWNER, REPO), { token: 'ghp-project', lentById: '1001', lentByLogin: 'manager', lentByEmail: 'ada@example.com' });
     mockConfigFetch(CONFIG, { ok: false, status: 401 });
     await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO }))
-      .rejects.toThrow(/ada@example\.com/);
+      .rejects.toThrow(/ask the project's manager/i);
+    await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO }))
+      .rejects.not.toThrow(/ada@example\.com/);
+  });
+
+  it('does not treat a bare 404 on the config file as a lapse (the repo may simply have no config yet)', async () => {
+    await lend();
+    // A 404 from the contents endpoint is ambiguous — repo gone, or file absent —
+    // so it falls through to the generic message and sets no "lapsed" marker.
+    mockConfigFetch(CONFIG, { ok: false, status: 404 });
+    await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO }))
+      .rejects.not.toThrow(/access to GitHub has lapsed/);
+    expect(await lentAccessBroken(OWNER, REPO)).toBe(null);
   });
 
   it('records the lapse so the manager can be told, and clears it once a read goes through', async () => {

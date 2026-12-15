@@ -70,16 +70,20 @@ export async function resolveGoogleMember({ googleUser, owner, repo }) {
   try {
     config = await readConfigJson({ owner, repo, token });
   } catch (e) {
-    // A lent OAuth token GitHub has stopped honouring (401/404) locks out every
-    // member at once, and only the manager can fix it (#364). Record it so the
-    // manager is told, and tell the member plainly that the fault is on the
-    // project's side — not their own sign-in — and who can renew it.
-    if (cred.via === 'lent' && /^config_unreadable_(401|404)$/.test(e.reason || '')) {
-      await flagLentAccessBroken(owner, repo, e.reason.endsWith('404') ? 404 : 401);
-      const lender = cred.lent?.lentByEmail;
+    // A lent OAuth token GitHub has stopped honouring locks out every member at
+    // once, and only the manager can fix it (#364). A 401 is the unambiguous
+    // signal: the token itself was refused. A bare 404 on the config file is not
+    // — the repo may simply have no `.teamctx/config.json` yet — so it is left to
+    // the generic message rather than raising a false "lapsed" alarm. Record the
+    // 401 so the manager is told, and tell the member plainly that the fault is
+    // on the project's side, not their own sign-in — naming the manager, never
+    // the lender (who need not be the manager, and whose address this would leak
+    // to any Google account, since it is thrown before the roster check).
+    if (cred.via === 'lent' && e.reason === 'config_unreadable_401') {
+      await flagLentAccessBroken(owner, repo, 401);
       throw new MemberAccessError(
         "This project's access to GitHub has lapsed, so it cannot check who is on the team right now. "
-        + `Ask ${lender || "the project's manager"} to renew it on the teamctx settings page, then try again.`,
+        + "Ask the project's manager to renew it on the teamctx settings page, then try again.",
         e.reason);
     }
     throw e;
