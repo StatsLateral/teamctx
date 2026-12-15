@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { __resetMemory, kvSet, keys } from './kv.js';
+import { __resetMemory, kvSet, kvGet, keys } from './kv.js';
 import { resolveGoogleMember, MemberAccessError } from './member-access.js';
 import { lentAccessBroken } from './repo-access.js';
+
+// A project on a GitHub App installation mints its own token; stub the mint so
+// the one App-backed test below never reaches the network. No other test here
+// sets an installation, so this does not affect the lent-path cases.
+vi.mock('./github-app.js', () => ({ installationTokenFor: vi.fn(async () => 'ghs-install-token') }));
 
 const OWNER = 'acme';
 const REPO = 'ledger';
@@ -144,6 +149,17 @@ describe('a member who signed in with Google', () => {
     mockConfigFetch();
     await resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO });
     expect(await lentAccessBroken(OWNER, REPO)).toBe(null);
+  });
+
+  it('never records a lapse for a project on the GitHub App (it does not use the lent path)', async () => {
+    // The App mints its own tokens and owns its own failures, so a refusal on an
+    // App-backed read must not be written as a lapsed *lending*. Assert the raw
+    // marker key directly, since the read helper also suppresses it when an
+    // installation exists.
+    await kvSet(keys.projectInstallation(OWNER, REPO), { installationId: 55 });
+    mockConfigFetch(CONFIG, { ok: false, status: 401 });
+    await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO })).rejects.toThrow();
+    expect(await kvGet(keys.projectLentBroken(OWNER, REPO))).toBeFalsy();
   });
 });
 
