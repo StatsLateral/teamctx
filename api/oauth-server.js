@@ -1860,9 +1860,11 @@ app.get('/project/:owner/:repo', async (req, res) => {
       // from, which is the one thing that tells a reader where it came from.
       origin: baseUrlFor(req),
       note: asked.ws && !known ? 'That part of the work is not here, or not yours to see.' : null,
-      // Warn a manager their lent GitHub access has lapsed (#364). Hosted-store
-      // read, so best-effort: a warning that fails to load never fails the page.
-      lentAccessBroken: await lentAccessBroken(owner, repo).catch(() => null),
+      // Warn a manager their lent GitHub access has lapsed (#364). Only the
+      // manager sees the banner, so only a manager's page pays for the read.
+      // Hosted-store read, so best-effort: a warning that fails to load never
+      // fails the page.
+      lentAccessBroken: view.isManager ? await lentAccessBroken(owner, repo).catch(() => null) : null,
     }));
   } catch (e) {
     if (await recoverStaleSignIn(req, res, e, { owner, repo })) return;

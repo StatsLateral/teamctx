@@ -847,7 +847,7 @@ ${navBar({ user, current: '/projects' })}
 <h1>${esc(view.project || `${view.owner}/${view.repo}`)}${view.isManager
     ? ' <span class="role-chip">Manager</span>'
     : ''}</h1>
-${lentAccessBroken && view.isManager ? `<p class="notice">This project's access to GitHub has lapsed, so members who sign in without a GitHub account are being turned away. Renew it on the <a href="/settings">settings page</a>.</p>` : ''}
+${lentAccessBroken && view.isManager ? `<p class="notice">GitHub access for ${esc(view.project || `${view.owner}/${view.repo}`)} has lapsed, so members who sign in without a GitHub account are being turned away. Renew it on the <a href="/settings">settings page</a>.</p>` : ''}
 ${view.projectTree?.goal?.text ? `<div class="goal-block" id="goal-block"><div class="goal-copy"><p class="goal-text">${esc(view.projectTree.goal.text)}</p>${view.projectTree.goal.why ? `<p class="goal-why">${esc(view.projectTree.goal.why)}</p>` : ''}</div>${ctxButton('dp-project', 'Read the full goal and why it matters')}</div>` : ''}
 ${note ? `<p class="note">${esc(note)}</p>` : ''}
 
