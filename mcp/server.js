@@ -1418,7 +1418,7 @@ export function makeHandlers(projectRoot) {
         // it from. Surfaced here so a manager orienting sees it before a member
         // complains.
         ...(isHosted && projectRoot.lentAccessBroken
-          ? { lentAccessBroken: await projectRoot.lentAccessBroken() }
+          ? { lentAccessBroken: await projectRoot.lentAccessBroken().catch(() => null) }
           : {}),
         // Who *this caller* is and where *they* are working — not the shared
         // config.me / config.activeWorkstream, which are only the defaults.

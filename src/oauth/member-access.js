@@ -80,7 +80,11 @@ export async function resolveGoogleMember({ googleUser, owner, repo }) {
     // the lender (who need not be the manager, and whose address this would leak
     // to any Google account, since it is thrown before the roster check).
     if (cred.via === 'lent' && e.reason === 'config_unreadable_401') {
-      await flagLentAccessBroken(owner, repo, 401);
+      // Recording the lapse must never replace the lapse message with an
+      // unrelated store error — the member should always read why they are out.
+      try { await flagLentAccessBroken(owner, repo, 401); } catch (err) {
+        console.error(`resolveGoogleMember: recording the lapsed lending for ${owner}/${repo} failed (${err?.name || 'Error'}); showing the member the lapse message anyway.`);
+      }
       throw new MemberAccessError(
         "This project's access to GitHub has lapsed, so it cannot check who is on the team right now. "
         + "Ask the project's manager to renew it on the teamctx settings page, then try again.",
@@ -89,7 +93,10 @@ export async function resolveGoogleMember({ googleUser, owner, repo }) {
     throw e;
   }
   // A read went through on the lent credential, so any lapse it had is over.
-  if (cred.via === 'lent') await clearLentAccessBroken(owner, repo);
+  // Clearing is best-effort: a store hiccup here must not fail a good read.
+  if (cred.via === 'lent') {
+    try { await clearLentAccessBroken(owner, repo); } catch { /* stale marker clears on the next good read */ }
+  }
 
   // An email address is the one identity every surface can agree on: a clone
   // reads it from `git config`, and Google hands it over verified. So a Google
