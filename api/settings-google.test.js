@@ -291,6 +291,26 @@ describe('lending GitHub access', () => {
     expect(r.location).toBe('/settings?saved=1');
     expect(await kvGet(keys.projectGhCred('acme', 'ledger'))).toMatchObject({ lentByEmail: 'dev@example.com' });
   });
+
+  it('clears a recorded lapse when access is lent again (#364)', async () => {
+    await kvSet(keys.projectLentBroken('acme', 'ledger'), { status: 401, at: 'earlier' });
+    const real = globalThis.fetch;
+    globalThis.fetch = async (u, o) => {
+      const url = String(u);
+      if (url.includes('/contents/.teamctx/config.json')) {
+        return { ok: true, status: 200, json: async () => ({ content: b64(CONFIG) }) };
+      }
+      if (url.includes('api.github.com/repos/')) {
+        return { ok: true, status: 200, json: async () => ({ permissions: { admin: true, push: true } }) };
+      }
+      if (url.includes('api.github.com')) return { ok: true, status: 200, json: async () => ([]) };
+      return real(u, o);
+    };
+    try {
+      await as({ ...GITHUB, email: 'maya@example.com' }, '/settings/lend', { method: 'POST', form: { project: 'acme/ledger' } });
+    } finally { globalThis.fetch = real; }
+    expect(await kvGet(keys.projectLentBroken('acme', 'ledger'))).toBe(null);
+  });
 });
 
 describe('the key a project runs on', () => {
@@ -396,6 +416,17 @@ describe('records saved under a GitHub id before keys were stored by address', (
     expect(await kvGet(keys.projectGhCred('acme', 'ledger'))).toBe(null);
     const projectKeys = await readProjectKeys('acme', 'ledger');
     expect(pickProjectKey({ projectKeys, primaryKey: 'git:maya@example.com' })).toBe(null);
+  });
+
+  it('clears any recorded lapse on unlend: no credential left to be broken (#364)', async () => {
+    await seedOld();
+    await kvSet(keys.projectLentBroken('acme', 'ledger'), { status: 401, at: 'earlier' });
+    const restore = stubGithub();
+    try {
+      await as(GITHUB, '/settings');
+      await as(GOOGLE, '/settings/unlend', { method: 'POST', form: { project: 'acme/ledger' } });
+    } finally { restore(); }
+    expect(await kvGet(keys.projectLentBroken('acme', 'ledger'))).toBe(null);
   });
 
   it('are not carried over twice', async () => {

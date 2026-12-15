@@ -294,6 +294,27 @@ describe('asking who the manager is', () => {
   });
 });
 
+describe('the lapsed-lending flag in get_status (#364)', () => {
+  // The marker is read through a hook on the hosted projectRoot, so a manager
+  // orienting sees the lapse before a member complains. A clone has no store to
+  // read it from and no hook, so the field is simply absent there.
+  const withRoot = (session, actor, root, fn) =>
+    runWithSession(session, () => runWithActor(actor, () => fn(makeHandlers(root))));
+
+  it('tells a hosted caller when the lent GitHub access has stopped working', async () => {
+    const session = fakeSession();
+    const root = { ...HOSTED_ROOT, lentAccessBroken: async () => true };
+    const s = JSON.parse((await withRoot(session, ALICE, root, h => h.get_status())).content[0].text);
+    expect(s.lentAccessBroken).toBe(true);
+  });
+
+  it('is absent where there is no store to read it from (a clone)', async () => {
+    const session = fakeSession();
+    const s = await asUser(session, ALICE, h => json(h.get_status()));
+    expect(s).not.toHaveProperty('lentAccessBroken');
+  });
+});
+
 describe('repairing a manager gate over the hosted server', () => {
   // Exposed here because the creator check refuses by identity, whatever
   // credential the request runs on — a member acting on the project's lent
