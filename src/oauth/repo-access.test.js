@@ -101,4 +101,13 @@ describe('the lapsed-lending marker (#364)', () => {
     await clearLentAccessBroken('a', 'b');
     expect(kvSet).not.toHaveBeenCalled();
   });
+
+  it('is ignored once the project is on a GitHub App installation', async () => {
+    // The App mints its own tokens and owns its own failures, so a marker left
+    // from the lending days is stale — do not warn about access no longer used.
+    await flagLentAccessBroken('a', 'b', 401);
+    expect(await lentAccessBroken('a', 'b')).toBeTruthy();
+    kvStore.set('install:a/b', { installationId: 42 });
+    expect(await lentAccessBroken('a', 'b')).toBe(null);
+  });
 });

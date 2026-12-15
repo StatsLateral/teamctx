@@ -69,12 +69,13 @@ export async function projectLendsAccess(owner, repo) {
 }
 
 /**
- * The legacy lent OAuth token is a user token that GitHub can revoke out from
- * under us (its per-user, per-app token cap rotates old tokens away as the
- * manager signs in again). When a read made with it is refused, we record that
- * here so the manager is told lending has lapsed instead of every member quietly
- * being locked out (#364). The marker is specific to the lent path; an App
- * installation (#110) mints fresh tokens and owns its own failure handling.
+ * The legacy lent OAuth token is a user token that GitHub can stop honouring out
+ * from under us — most likely because GitHub caps how many tokens a user has per
+ * OAuth app and rotates older ones away as the manager signs in again, though we
+ * have not confirmed that is the cause. When a read made with it is refused, we
+ * record that here so the manager is told lending has lapsed instead of every
+ * member quietly being locked out (#364). The marker is specific to the lent
+ * path; an App installation (#110) mints fresh tokens and owns its own failures.
  */
 
 /** Record that a project's lent credential was refused by GitHub (401/404). */
@@ -82,8 +83,19 @@ export async function flagLentAccessBroken(owner, repo, status) {
   await kvSet(keys.projectLentBroken(owner, repo), { status: status || null, at: new Date().toISOString() });
 }
 
-/** The lapsed-lending marker for a project, or null. `{ status, at }`. */
+/**
+ * The lapsed-lending marker for a project, or null. `{ status, at }`.
+ *
+ * A project on a GitHub App installation does not read through the lent path at
+ * all — `projectRepoCredential` prefers the installation, which mints its own
+ * fresh tokens and owns its own failures. So a marker left over from its lending
+ * days is stale, and reporting it would warn a manager about access the project
+ * no longer relies on. Ignore it while an installation exists (one cheap KV read,
+ * no token mint), rather than clearing it, so it is still there if the project
+ * ever falls back to lending.
+ */
 export async function lentAccessBroken(owner, repo) {
+  if ((await kvGet(keys.projectInstallation(owner, repo)))?.installationId) return null;
   return (await kvGet(keys.projectLentBroken(owner, repo))) || null;
 }
 
