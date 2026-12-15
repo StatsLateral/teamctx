@@ -456,8 +456,11 @@ export const keys = {
   repoState: (viewer, owner, repo) => `teamctx:repo-state:${String(viewer).toLowerCase()}:${slug(owner, repo)}`,
   projectGhCred: (owner, repo) => `teamctx:ghcred:project:${slug(owner, repo)}`,
   /**
-   * Set when a read made with a project's lent OAuth credential is refused by
-   * GitHub (401/404), so the manager can be shown that lending has lapsed (#364).
+   * Set when a read made with a project's lent OAuth credential is refused in a
+   * way that means the credential has lapsed, so the manager can be shown it
+   * (#364): a 401 on the config read (the token itself refused), or a repo-level
+   * 404 on the web page (the credential can no longer see the repo). A bare 404
+   * on the config file is not flagged — the repo may simply have no config yet.
    * Holds `{ status, at }`, never a token. Cleared on a successful lent read and
    * whenever access is lent or withdrawn again.
    */

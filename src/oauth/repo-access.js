@@ -78,7 +78,8 @@ export async function projectLendsAccess(owner, repo) {
  * path; an App installation (#110) mints fresh tokens and owns its own failures.
  */
 
-/** Record that a project's lent credential was refused by GitHub (401/404). */
+/** Record that a project's lent credential was refused in a way that means it
+ *  has lapsed: a 401 on the config read, or a repo-level 404 from the web page. */
 export async function flagLentAccessBroken(owner, repo, status) {
   await kvSet(keys.projectLentBroken(owner, repo), { status: status || null, at: new Date().toISOString() });
 }
