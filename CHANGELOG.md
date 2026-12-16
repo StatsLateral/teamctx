@@ -213,6 +213,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on, and that the project's content is never sent elsewhere unless the person
   asked. `docs/mcp.md` explains why. The manager review gate remains the real
   guard (#347).
+- **A removed member's email address no longer lingers in the project.** An email
+  is personal data and should not outlive the membership. Two changes: an address
+  is never used as a display name — someone added by email with no name, or a
+  sign-in that revealed only an address, now gets a neutral name while their
+  address still keys their work — and removing a member scrubs the address from
+  the project's config, its workstream and project trees (task owners, `addedBy`
+  references, governed-record authors) and the compiled context markdown that is
+  committed alongside them, re-pointing every `git:<email>` key to an opaque,
+  non-reversible form while keeping names for attribution. On
+  the hosted server the member's email-keyed traces for that project are cleared
+  too (their project picker and any key they added; lending is untouched, since a
+  member cannot lend). A manager cannot be removed this way — they are stepped
+  down first — so a load-bearing address is never scrubbed by accident. Earlier
+  commits that named an address cannot be rewritten on a shared branch, and the
+  manager is told so. Two append-only stores are out of scope here and keep the
+  address for now — the pending-contributions queue and the change log — left
+  for a follow-up (#357).
 
 ## [0.5.3] - 2026-11-09
 

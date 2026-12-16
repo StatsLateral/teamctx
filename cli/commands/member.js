@@ -151,5 +151,9 @@ export async function memberRmCommand(ref) {
     // Saying so matters: a manager who thinks this revoked access is wrong.
     console.log(`  Their GitHub access is unchanged — remove them from the repository on GitHub if that is the intent.`);
   }
+  if (result.addressInHistory) {
+    // Honest about the limit: the scrub covers the live project, not history.
+    console.log(`  Their email was scrubbed from the project. Earlier commits that named it can't be rewritten on a shared branch.`);
+  }
   console.log('');
 }

@@ -7,6 +7,15 @@ vi.mock('../../src/storage.js', () => ({
   readWorkstream: vi.fn(() => ({ id: 'w', name: 'W', records: [{ id: 'x1', type: 'decision', text: 'do it', status: 'active' }], tasks: [] })),
   readConfig: vi.fn(),
   writeConfig: vi.fn(),
+  // Used by the removal scrub (scrub-member.js). Empty by default: the deep tree
+  // and markdown rewrite has its own tests; here the scrub only touches config.
+  readTree: vi.fn(() => null),
+  writeTree: vi.fn(),
+  listWorkstreamIds: vi.fn(() => []),
+  readTreeMd: vi.fn(() => null),
+  writeTreeMd: vi.fn(),
+  readRoleFile: vi.fn(() => null),
+  writeRoleFile: vi.fn(),
 }));
 vi.mock('../../src/git.js', () => ({
   commitContext: vi.fn(async () => {}),
@@ -14,6 +23,7 @@ vi.mock('../../src/git.js', () => ({
 }));
 vi.mock('../../src/actor.js', () => ({
   resolveActor: vi.fn(async () => ({ key: 'github:44', name: 'Maya', login: 'mayab', source: 'github' })),
+  NEUTRAL_NAME: 'a teammate',
 }));
 vi.mock('../../src/prefs.js', () => ({
   resolveDisplayName: vi.fn(async ({ actor }) => actor?.name || 'unknown'),
@@ -24,8 +34,9 @@ import { resolveActor } from '../../src/actor.js';
 import { commitContext } from '../../src/git.js';
 import {
   listMembers, addMember, removeMember, setMemberWorkstreams, parseMemberRef, noreplyEmail,
-  MemberNotFoundError, MemberExistsError, InviteNeedsLoginError,
+  MemberNotFoundError, MemberExistsError, InviteNeedsLoginError, ManagerCannotBeRemovedError,
 } from './member.core.js';
+import { NEUTRAL_NAME } from '../../src/actor.js';
 import { ManagerGateError } from './review.core.js';
 import { EmptyContextError } from '../../src/context-gate.js';
 
@@ -151,6 +162,14 @@ describe('adding', () => {
     expect(r.member.name).toBe('Priya Raman');
   });
 
+  it('never makes the email a display name when added by address with no name (#357)', async () => {
+    const r = await addMember({ ref: 'p@example.com', actor: MANAGER });
+    expect(r.member.name).toBe(NEUTRAL_NAME);
+    expect(r.member.name).not.toContain('@');
+    // The address still keys them, so they join up with their own work.
+    expect(r.member.key).toBe('git:p@example.com');
+  });
+
   it('refuses a duplicate rather than adding a second row', async () => {
     readConfig.mockReturnValue(config({ members: [{ key: 'github:1', name: 'Priya', login: 'priyar' }] }));
     await expect(addMember({ ref: 'priyar', actor: MANAGER })).rejects.toThrow(MemberExistsError);
@@ -256,6 +275,52 @@ describe('removing', () => {
 
   it('errors on someone who is not on the roster', async () => {
     await expect(removeMember({ ref: 'nobody', actor: MANAGER })).rejects.toThrow(MemberNotFoundError);
+  });
+
+  it('refuses to remove a member who is also a manager — step them down first (#357)', async () => {
+    // A manager's address is load-bearing; member removal would scrub it. The
+    // victim here is a co-manager who is also on the member roster.
+    readConfig.mockReturnValue(config({
+      managerKeys: ['git:victim@example.com'],
+      members: [{ key: 'git:victim@example.com', name: 'Victim', email: 'victim@example.com' }],
+    }));
+    await expect(removeMember({ ref: 'victim@example.com', actor: MANAGER }))
+      .rejects.toThrow(ManagerCannotBeRemovedError);
+    expect(writeConfig).not.toHaveBeenCalled();
+  });
+
+  it('scrubs the address and tells the hosted server, for an email member (#357)', async () => {
+    readConfig.mockReturnValue(config({
+      members: [{ key: 'git:p@example.com', name: NEUTRAL_NAME, email: 'p@example.com' }],
+    }));
+    const onRemoved = vi.fn();
+    const r = await removeMember({ ref: 'p@example.com', actor: MANAGER, onRemoved });
+    expect(onRemoved).toHaveBeenCalledWith(expect.objectContaining({ email: 'p@example.com' }));
+    expect(r.addressInHistory).toBe(true);
+    expect(r.scrub.opaqueKey).toMatch(/^removed:/);
+    // The roster entry is gone (written without the member).
+    expect(writeConfig.mock.calls[0][0].members).toEqual([]);
+  });
+
+  it('will not resolve the shared neutral name to an arbitrary member (#357)', async () => {
+    readConfig.mockReturnValue(config({
+      members: [
+        { key: 'git:a@example.com', name: NEUTRAL_NAME, email: 'a@example.com' },
+        { key: 'git:b@example.com', name: NEUTRAL_NAME, email: 'b@example.com' },
+      ],
+    }));
+    // The neutral name identifies nobody — it must be addressed by key/email.
+    await expect(removeMember({ ref: NEUTRAL_NAME, actor: MANAGER })).rejects.toThrow(MemberNotFoundError);
+  });
+
+  it('does not call the hosted hook or flag history for a login-only member', async () => {
+    readConfig.mockReturnValue(config({
+      members: [{ key: 'github:99', name: 'Sam', login: 'samq', email: null }],
+    }));
+    const onRemoved = vi.fn();
+    const r = await removeMember({ ref: 'samq', actor: MANAGER, onRemoved });
+    expect(onRemoved).not.toHaveBeenCalled();
+    expect(r.addressInHistory).toBe(false);
   });
 });
 

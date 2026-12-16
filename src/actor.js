@@ -32,6 +32,18 @@ const execFileAsync = promisify(execFile);
 const store = new AsyncLocalStorage();
 
 /**
+ * The display name to use when the only thing known about a person is their
+ * email address.
+ *
+ * An address is personal data; it must never become a display name, because a
+ * name is copied into task owners, contribution authors and commit messages and
+ * outlives the person's membership (issue #357). A neutral label is kept
+ * instead — attribution still rides on the stable key (`git:<email>`), which is
+ * re-pointed to an opaque form when the person is removed.
+ */
+export const NEUTRAL_NAME = 'a teammate';
+
+/**
  * Seed the ambient actor for the duration of `fn`.
  *
  * `seed` is either a resolved actor or a function returning one (possibly
@@ -104,7 +116,9 @@ export async function actorFromGit({ cwd } = {}) {
   return {
     // Email is the stable half — git identities change display names freely.
     key: email ? `git:${email.toLowerCase()}` : `name:${name}`,
-    name: name || email.split('@')[0],
+    // Never the email's local part: that is still the address, lightly veiled,
+    // and it would be copied into everything this actor touches (issue #357).
+    name: name || NEUTRAL_NAME,
     login: null,
     source: 'git',
   };

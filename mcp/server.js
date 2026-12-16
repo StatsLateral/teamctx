@@ -58,7 +58,7 @@ import { resolveActiveWorkstream, resolveIdentity, resolveDisplayName } from '..
 import { isBrokenGate } from '../src/manager-repair.js';
 import { listManagers, addManager, removeManager, transferManager } from '../cli/commands/manager.core.js';
 import { keyCheckFor, lendCheckFor, stepOutCheckFor } from '../src/oauth/manager-checks.js';
-import { recordConnectedProject } from '../src/oauth/ai-keys.js';
+import { recordConnectedProject, forgetMemberFromProject } from '../src/oauth/ai-keys.js';
 import { INSTRUCTIONS, AGENT_INSTRUCTIONS } from './instructions.js';
 import {
   AGENT_TOOLS, agentOnRoster, agentOwnsTask, AgentRefusedError,
@@ -1633,11 +1633,21 @@ export function makeHandlers(projectRoot) {
     },
 
     async member_rm(args = {}) {
-      const r = await removeMember({ ref: args.ref, teamctxDir: dir(), projectDir: gitCwd });
+      const r = await removeMember({
+        ref: args.ref, teamctxDir: dir(), projectDir: gitCwd,
+        // Hosted only: clear the email-keyed lists the repo cannot reach — the
+        // person's project picker and a key they had added (issue #357).
+        onRemoved: isHosted
+          ? (m) => forgetMemberFromProject({ email: m.email, owner: projectRoot.owner, repo: projectRoot.repo })
+          : undefined,
+      });
       return textResult({
         ...r,
         reportBack: `${r.member.name} removed from the roster.`
-          + (r.stillHasRepoAccess ? ' Their GitHub access is unchanged.' : ''),
+          + (r.stillHasRepoAccess ? ' Their GitHub access is unchanged.' : '')
+          + (r.addressInHistory
+            ? ' Their email was scrubbed from the project, but earlier commits that named it cannot be rewritten.'
+            : ''),
       });
     },
 

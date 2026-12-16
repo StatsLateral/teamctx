@@ -8,10 +8,36 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { __resetMemory, kvGet, kvSet, keys } from './kv.js';
 import {
   readPersonalKey, writePersonalKey, readProjectKeys, addProjectKey, removeProjectKey,
-  projectsKeyedBy, pickProjectKey,
+  projectsKeyedBy, pickProjectKey, recordConnectedProject, forgetMemberFromProject,
 } from './ai-keys.js';
 
 beforeEach(() => __resetMemory());
+
+describe('forgetting a removed member (#357)', () => {
+  it('clears their picker entry and their project key, but never touches lending', async () => {
+    const email = 'priya@example.com';
+    await recordConnectedProject({ email, owner: 'acme', repo: 'ledger' });
+    await addProjectKey({ owner: 'acme', repo: 'ledger', email, provider: 'anthropic', apiKey: 'sk-x' });
+    // A record that belongs to a manager, not this member — must survive.
+    await kvSet(keys.lentByAddress(email), { projects: ['acme/ledger'] });
+
+    await forgetMemberFromProject({ email, owner: 'acme', repo: 'ledger' });
+
+    expect(await kvGet(keys.connectedProjects(email))).toEqual({ projects: [] });
+    expect(await kvGet(keys.keysAddedBy(email))).toEqual({ projects: [] });
+    expect((await readProjectKeys('acme', 'ledger')).byEmail?.[email]).toBeUndefined();
+    // Lending is left exactly as it was.
+    expect(await kvGet(keys.lentByAddress(email))).toEqual({ projects: ['acme/ledger'] });
+  });
+
+  it('leaves other projects in the picker alone', async () => {
+    const email = 'priya@example.com';
+    await recordConnectedProject({ email, owner: 'acme', repo: 'ledger' });
+    await recordConnectedProject({ email, owner: 'acme', repo: 'other' });
+    await forgetMemberFromProject({ email, owner: 'acme', repo: 'ledger' });
+    expect(await kvGet(keys.connectedProjects(email))).toEqual({ projects: ['acme/other'] });
+  });
+});
 
 describe('a person\'s own key', () => {
   it('is found by the same address however they signed in', async () => {
