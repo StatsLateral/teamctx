@@ -12,6 +12,8 @@
  * exchange — the address is the entire point of the round trip.
  */
 
+import { NEUTRAL_NAME } from '../actor.js';
+
 const AUTHORIZE = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN = 'https://oauth2.googleapis.com/token';
 const USERINFO = 'https://openidconnect.googleapis.com/v1/userinfo';
@@ -79,7 +81,9 @@ export async function googleUserFromCode({ code, clientId, clientSecret, redirec
   }
   return {
     email: String(profile.email).toLowerCase(),
-    name: profile.name || String(profile.email).split('@')[0],
+    // Never the email's local part as a name: the address is personal data and
+    // must not become a display name copied into the project (issue #357).
+    name: profile.name || NEUTRAL_NAME,
     sub: profile.sub ? String(profile.sub) : null,
   };
 }

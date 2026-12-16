@@ -10,7 +10,7 @@ const execFileMock = vi.fn();
 vi.mock('child_process', () => ({ execFile: (...args) => execFileMock(...args) }));
 
 import {
-  runWithActor, resolveActor, actorFromGithubUser, actorFromConfig, actorFromGit, peekActor,
+  runWithActor, resolveActor, actorFromGithubUser, actorFromConfig, actorFromGit, peekActor, NEUTRAL_NAME,
 } from './actor.js';
 
 /** promisify(execFile) calls the callback with (err, { stdout, stderr }). */
@@ -74,9 +74,11 @@ describe('actorFromGit', () => {
     });
   });
 
-  it('falls back to the email local-part when only the email is set', async () => {
+  it('uses a neutral name, never the email local-part, when only the email is set', async () => {
     gitAnswers({ 'user.email': 'satya@example.com' });
-    expect(await actorFromGit({})).toMatchObject({ name: 'satya' });
+    // The local part is still the address, lightly veiled (issue #357): keyed
+    // by the address, but never named by it.
+    expect(await actorFromGit({})).toMatchObject({ key: 'git:satya@example.com', name: NEUTRAL_NAME });
   });
 
   it('returns null when git has no identity configured', async () => {
