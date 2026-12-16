@@ -9,7 +9,7 @@ const CONN_LABEL = { gdrive: 'Google Drive', dropbox: 'Dropbox', m365: 'Microsof
  * agents. Moved here whole from the routes file — see src/views/theme.js.
  */
 export const settingsPage = ({
-  user, hasKey, saved, error, confirmRemove = null, shared = [], lent = [], repos = [], agents = [], newAgent = null, rotated = [], stillShared = [], slack = [], secretsMissing = false, appConfigured = false, installed = [], connectors = [], connected = null, disconnected = null }) => shell('Settings', `
+  user, hasKey, saved, error, confirmRemove = null, shared = [], lent = [], brokenLent = [], repos = [], agents = [], newAgent = null, rotated = [], stillShared = [], slack = [], secretsMissing = false, appConfigured = false, installed = [], connectors = [], connected = null, disconnected = null }) => shell('Settings', `
 ${navBar({ user, current: '/settings' })}
 <h1>Settings</h1>
 ${secretsMissing ? '<div class="bad">An administrator must set <code>TEAMCTX_SECRET_KEYS</code> on this deployment before a key or credential can be saved — until then those writes are refused rather than stored in the clear.</div>' : ''}
@@ -23,6 +23,7 @@ running on the copy you shared with them: ${stillShared.map(esc).join(', ')}. Re
 project is separate, because everyone there without a key of their own loses the model when it
 goes — take it out below when you are ready.</div>` : ''}
 ${error ? `<div class="bad">${esc(error)}</div>` : ''}
+${brokenLent.length ? `<div class="bad">GitHub has stopped honouring the access you lent to ${brokenLent.map(esc).join(', ')}, so members who sign in without a GitHub account are being turned away. Lend access again below to restore it.</div>` : ''}
 ${confirmRemove ? `<div class="bad">
 <p><strong>${esc(confirmRemove)} runs on this key.</strong> You are its primary manager, so
 anyone on it without a key of their own will lose the model as soon as it is removed.
@@ -150,7 +151,7 @@ you can reach. Prefer the GitHub App below — scoped to this one repository.</p
 ${lent.length ? `<p class="muted">Lending access to:</p>${lent.map(slug => `
 <form method="POST" action="/settings/unlend" style="margin:.35rem 0">
   <input type="hidden" name="project" value="${esc(slug)}">
-  <code>${esc(slug)}</code>
+  <code>${esc(slug)}</code>${brokenLent.includes(slug) ? ' <span class="muted">— access has lapsed; lend it again to restore it</span>' : ''}
   <button type="submit" class="link">Stop lending</button>
 </form>`).join('')}` : ''}
 ${user.id ? `<form method="POST" action="/settings/lend">

@@ -331,6 +331,32 @@ describe('getting there', () => {
     });
   });
 
+  describe('the lapsed-lending banner (#364)', () => {
+    // A GitHub-signed member on the roster: reads with their own token, so they
+    // never touch (or clear) the lent marker — the right control for "is the
+    // banner shown to a non-manager".
+    const MEMBER_GH = { id: '9', login: 'dev', name: 'Dev', email: 'dev@example.com', token: 'gho-dev' };
+
+    it('shows the manager that the project\'s GitHub access has lapsed, and names the project', async () => {
+      await kvSet(keys.projectLentBroken('acme', 'ledger'), { status: 401, at: 'earlier' });
+      const { status, body } = await visit('/project/acme/ledger', MANAGER);
+      expect(status).toBe(200);
+      expect(onPage(body)).toMatch(/GitHub access for Ledger has lapsed/);
+    });
+
+    it('does not show the banner when nothing is recorded', async () => {
+      const { body } = await visit('/project/acme/ledger', MANAGER);
+      expect(onPage(body)).not.toMatch(/has lapsed/);
+    });
+
+    it('never shows the banner to a non-manager, even when the lapse is recorded', async () => {
+      await kvSet(keys.projectLentBroken('acme', 'ledger'), { status: 401, at: 'earlier' });
+      const { status, body } = await visit('/project/acme/ledger', MEMBER_GH);
+      expect(status).toBe(200);
+      expect(onPage(body)).not.toMatch(/has lapsed/);
+    });
+  });
+
   describe('when GitHub rejects the credential itself', () => {
     const BAD = 'github GET https://api.github.com/repos/acme/ledger → 401: { "message": "Bad credentials" }';
 
@@ -342,6 +368,22 @@ describe('getting there', () => {
       expect(body).toMatch(/manager lent, and GitHub no longer accepts it/);
       expect(body).toMatch(/lend the access again/);
       expect(body).not.toMatch(/Bad credentials/);
+    });
+
+    it('records the lapse on the project, so the manager is shown it (#364)', async () => {
+      await lend();
+      repo.prefetchError = BAD;
+      await visit('/project/acme/ledger', MEMBER_GOOGLE);
+      const marker = await kvGet(keys.projectLentBroken('acme', 'ledger'));
+      expect(marker?.status).toBe(401);
+    });
+
+    it('clears a recorded lapse once the lent credential reads again (#364)', async () => {
+      await lend();
+      await kvSet(keys.projectLentBroken('acme', 'ledger'), { status: 401, at: 'earlier' });
+      repo.prefetchError = null; // the lent read now goes through
+      await visit('/project/acme/ledger', MEMBER_GOOGLE);
+      expect(await kvGet(keys.projectLentBroken('acme', 'ledger'))).toBe(null);
     });
 
     it('sends a GitHub sign-in through sign-in again and back to the page, rather than stopping at an error', async () => {
