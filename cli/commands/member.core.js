@@ -80,7 +80,11 @@ export function listMembers({ teamctxDir } = {}) {
 /** Match on any of the things a person might be called. */
 function findMember(members, ref) {
   const s = String(ref ?? '').trim().replace(/^@/, '').toLowerCase();
-  return members.find(m => [m.key, m.login, m.email, m.name]
+  // The neutral name is shared by everyone added by address with no name, so it
+  // identifies nobody; matching it would silently act on an arbitrary one. Such
+  // a member is still reachable by their key, email or login (issue #357).
+  const byName = s !== NEUTRAL_NAME.toLowerCase();
+  return members.find(m => [m.key, m.login, m.email, ...(byName ? [m.name] : [])]
     .some(v => v && String(v).toLowerCase() === s));
 }
 

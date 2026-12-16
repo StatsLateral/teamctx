@@ -18,6 +18,7 @@ vi.mock('../../src/git.js', () => ({
 }));
 vi.mock('../../src/actor.js', () => ({
   resolveActor: vi.fn(async () => ({ key: 'git:maya@example.com', name: 'Maya', email: 'maya@example.com', source: 'google' })),
+  NEUTRAL_NAME: 'a teammate',
 }));
 vi.mock('../../src/prefs.js', () => ({
   resolveDisplayName: vi.fn(async ({ actor }) => actor?.name || 'unknown'),

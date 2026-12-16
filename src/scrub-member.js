@@ -20,13 +20,24 @@
  * person's records maps to the same opaque key, derived only from their
  * address, which cannot be read back from it.
  *
+ * The compiled markdown is scrubbed too. It is committed alongside the JSON and
+ * is what a reader actually sees, and `commitContext` only `git add`s what is on
+ * disk — it does not re-render — so a tree write alone would leave the address
+ * standing in `context/project.md`, `context/workstreams/*.md` and the role
+ * files, all of which render owners and authors. The address is rewritten out of
+ * that rendered text directly, rather than recompiled, so the scrub needs no AI
+ * call and no project/contribution context.
+ *
  * Out of scope here, and left for a follow-up: the contributions queue
  * (`contributions.jsonl`), the change log, and per-output author records, which
  * have no whole-file writer yet. Git history is immutable on a shared branch
  * and cannot be rewritten at all; the caller tells the manager so.
  */
 import crypto from 'node:crypto';
-import { readConfig, writeConfig, readTree, writeTree, listWorkstreamIds } from './storage.js';
+import {
+  readConfig, writeConfig, readTree, writeTree, listWorkstreamIds,
+  readTreeMd, writeTreeMd, readRoleFile, writeRoleFile,
+} from './storage.js';
 import { NEUTRAL_NAME } from './actor.js';
 
 /**
@@ -39,6 +50,19 @@ export function opaqueKey(email) {
   const addr = String(email ?? '').trim().toLowerCase();
   const digest = crypto.createHash('sha256').update(addr).digest('hex');
   return `removed:${digest.slice(0, 16)}`;
+}
+
+/**
+ * Rewrite the address out of rendered text (markdown). `git:<email>` is
+ * replaced first so it becomes the opaque key rather than `git:a teammate`.
+ */
+function scrubText(text, ctx) {
+  const esc = ctx.email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const next = text
+    .replace(new RegExp(`git:${esc}`, 'gi'), ctx.key)
+    .replace(new RegExp(esc, 'gi'), ctx.name);
+  if (next !== text) ctx.stats.n++;
+  return next;
 }
 
 /** Deep-rewrite every string in `value`; `ctx.stats.n` counts the rewrites. */
@@ -78,7 +102,8 @@ export function scrubMemberFromProject({ teamctxDir, email } = {}) {
     files.push('config');
   }
 
-  for (const target of [null, ...listWorkstreamIds(teamctxDir)]) {
+  const targets = [null, ...listWorkstreamIds(teamctxDir)];
+  for (const target of targets) {
     const tree = readTree(target, teamctxDir);
     if (!tree) continue;
     const next = scrubValue(tree, ctx);
@@ -86,6 +111,22 @@ export function scrubMemberFromProject({ teamctxDir, email } = {}) {
       writeTree(target, next, teamctxDir);
       files.push(target || 'project');
     }
+  }
+
+  // The compiled markdown that is committed alongside the trees.
+  for (const target of targets) {
+    const md = readTreeMd(target, teamctxDir);
+    if (typeof md !== 'string' || !md) continue;
+    const next = scrubText(md, ctx);
+    if (next !== md) { writeTreeMd(target, next, teamctxDir); files.push(`md:${target || 'project'}`); }
+  }
+  for (const role of (config.roles || [])) {
+    const slug = role?.slug;
+    if (!slug) continue;
+    const md = readRoleFile(slug, teamctxDir);
+    if (typeof md !== 'string' || !md) continue;
+    const next = scrubText(md, ctx);
+    if (next !== md) { writeRoleFile(slug, next, teamctxDir); files.push(`role:${slug}`); }
   }
 
   return { scrubbed: ctx.stats.n, files, opaqueKey: key };

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('./storage.js', () => {
-  const state = { config: null, trees: {} };
+  const state = { config: null, trees: {}, md: {}, roleMd: {} };
   return {
     __state: state,
     readConfig: vi.fn(() => state.config),
@@ -9,6 +9,10 @@ vi.mock('./storage.js', () => {
     readTree: vi.fn((t) => state.trees[t ?? '__project__'] ?? null),
     writeTree: vi.fn((t, v) => { state.trees[t ?? '__project__'] = v; }),
     listWorkstreamIds: vi.fn(() => Object.keys(state.trees).filter(k => k !== '__project__')),
+    readTreeMd: vi.fn((t) => state.md[t ?? '__project__'] ?? null),
+    writeTreeMd: vi.fn((t, c) => { state.md[t ?? '__project__'] = c; }),
+    readRoleFile: vi.fn((slug) => state.roleMd[slug] ?? null),
+    writeRoleFile: vi.fn((slug, c) => { state.roleMd[slug] = c; }),
   };
 });
 
@@ -18,10 +22,16 @@ import { scrubMemberFromProject, opaqueKey } from './scrub-member.js';
 const EMAIL = 'priya@example.com';
 
 beforeEach(() => {
+  // An email member, already filtered out of `members` by removeMember, but
+  // still referenced as the person who added someone else.
+  storage.__state.md = {
+    __project__: `# Ledger\n\nDecided by ${EMAIL}.\n`,
+    core: `## Tasks\n- 1.1 Zoe plan — Owner: ${EMAIL}\n`,
+  };
+  storage.__state.roleMd = { growth: `Head of Growth\nTask owner: ${EMAIL}\n` };
   storage.__state.config = {
     managerKey: 'git:mgr@example.com',
-    // An email member, already filtered out of `members` by removeMember, but
-    // still referenced as the person who added someone else.
+    roles: [{ slug: 'growth', name: 'Head of Growth' }],
     members: [{ key: 'github:9', name: 'Sam', addedBy: `git:${EMAIL}` }],
   };
   storage.__state.trees = {
@@ -68,6 +78,17 @@ describe('scrubMemberFromProject', () => {
     expect(r.files).toEqual(expect.arrayContaining(['config', 'core']));
     expect(r.scrubbed).toBeGreaterThan(0);
     expect(JSON.stringify(storage.__state)).not.toContain(EMAIL);
+  });
+
+  it('scrubs the compiled markdown too — trees, project, and role files (#357)', () => {
+    // The committed .md is what a reader sees; a tree write alone leaves it stale.
+    scrubMemberFromProject({ teamctxDir: 'x', email: EMAIL });
+    expect(storage.__state.md.__project__).not.toContain(EMAIL);
+    expect(storage.__state.md.core).not.toContain(EMAIL);
+    expect(storage.__state.md.core).toContain('a teammate');
+    expect(storage.__state.roleMd.growth).not.toContain(EMAIL);
+    expect(storage.writeTreeMd).toHaveBeenCalled();
+    expect(storage.writeRoleFile).toHaveBeenCalled();
   });
 
   it('does nothing and writes nothing when the address is absent', () => {

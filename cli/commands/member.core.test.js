@@ -7,11 +7,15 @@ vi.mock('../../src/storage.js', () => ({
   readWorkstream: vi.fn(() => ({ id: 'w', name: 'W', records: [{ id: 'x1', type: 'decision', text: 'do it', status: 'active' }], tasks: [] })),
   readConfig: vi.fn(),
   writeConfig: vi.fn(),
-  // Used by the removal scrub (scrub-member.js). Empty trees by default: the
-  // deep tree rewrite has its own tests; here the scrub only touches config.
+  // Used by the removal scrub (scrub-member.js). Empty by default: the deep tree
+  // and markdown rewrite has its own tests; here the scrub only touches config.
   readTree: vi.fn(() => null),
   writeTree: vi.fn(),
   listWorkstreamIds: vi.fn(() => []),
+  readTreeMd: vi.fn(() => null),
+  writeTreeMd: vi.fn(),
+  readRoleFile: vi.fn(() => null),
+  writeRoleFile: vi.fn(),
 }));
 vi.mock('../../src/git.js', () => ({
   commitContext: vi.fn(async () => {}),
@@ -296,6 +300,17 @@ describe('removing', () => {
     expect(r.scrub.opaqueKey).toMatch(/^removed:/);
     // The roster entry is gone (written without the member).
     expect(writeConfig.mock.calls[0][0].members).toEqual([]);
+  });
+
+  it('will not resolve the shared neutral name to an arbitrary member (#357)', async () => {
+    readConfig.mockReturnValue(config({
+      members: [
+        { key: 'git:a@example.com', name: NEUTRAL_NAME, email: 'a@example.com' },
+        { key: 'git:b@example.com', name: NEUTRAL_NAME, email: 'b@example.com' },
+      ],
+    }));
+    // The neutral name identifies nobody — it must be addressed by key/email.
+    await expect(removeMember({ ref: NEUTRAL_NAME, actor: MANAGER })).rejects.toThrow(MemberNotFoundError);
   });
 
   it('does not call the hosted hook or flag history for a login-only member', async () => {

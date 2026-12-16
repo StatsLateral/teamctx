@@ -209,9 +209,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is never used as a display name — someone added by email with no name, or a
   sign-in that revealed only an address, now gets a neutral name while their
   address still keys their work — and removing a member scrubs the address from
-  the project's config and its workstream and project trees (task owners,
-  `addedBy` references, governed-record authors), re-pointing every `git:<email>`
-  key to an opaque, non-reversible form while keeping names for attribution. On
+  the project's config, its workstream and project trees (task owners, `addedBy`
+  references, governed-record authors) and the compiled context markdown that is
+  committed alongside them, re-pointing every `git:<email>` key to an opaque,
+  non-reversible form while keeping names for attribution. On
   the hosted server the member's email-keyed traces for that project are cleared
   too (their project picker and any key they added; lending is untouched, since a
   member cannot lend). A manager cannot be removed this way — they are stepped
