@@ -236,6 +236,27 @@ async function addToList(listKey, slug) {
   if (!list.includes(slug)) await kvSet(listKey, { projects: [...list, slug] });
 }
 
+async function removeFromList(listKey, slug) {
+  const list = (await kvGet(listKey))?.projects || [];
+  if (list.includes(slug)) await kvSet(listKey, { projects: list.filter(p => p !== slug) });
+}
+
+/**
+ * Forget a removed member's hosted traces for one project (issue #357).
+ *
+ * Drops the project from their picker (`connectedProjects`) and removes a key
+ * they had added (which also unlinks `keysAddedBy`), so the project simply
+ * falls back to the manager's key. Lending is never touched: a plain member
+ * cannot lend access, so `lentByAddress` can hold nothing of theirs — and a
+ * manager, who can, is barred from member removal in the first place.
+ */
+export async function forgetMemberFromProject({ email, owner, repo } = {}) {
+  if (!email || !owner || !repo) return;
+  const who = norm(email);
+  await removeFromList(keys.connectedProjects(who), `${owner}/${repo}`);
+  await removeProjectKey({ owner, repo, email: who });
+}
+
 /**
  * Carry a GitHub account's older records over to its verified address.
  *
