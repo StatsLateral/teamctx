@@ -2,8 +2,10 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { readConfig, writeConfig } from '../../src/storage.js';
 import { commitContext, pushContext } from '../../src/git.js';
-import { resolveActor } from '../../src/actor.js';
+import { resolveActor, NEUTRAL_NAME } from '../../src/actor.js';
 import { recordedKey } from '../../src/recorded-key.js';
+import { managerKeys, matchesActor } from '../../src/review.js';
+import { scrubMemberFromProject } from '../../src/scrub-member.js';
 import { resolveDisplayName } from '../../src/prefs.js';
 import { assertManager } from './review.core.js';
 import { assertJoinableContext } from '../../src/context-gate.js';
@@ -319,13 +321,16 @@ export async function addMember({
   // Before the invite below, not after. Inviting somebody to a repository and
   // then refusing to put them on the roster is a worse outcome than either
   // succeeding or failing cleanly.
-  assertJoinableContext({ config, scope, who: name || login || email, teamctxDir });
+  assertJoinableContext({ config, scope, who: name || login || NEUTRAL_NAME, teamctxDir });
 
   const member = {
     // Without a GitHub id the login is still stable enough to group by; it is
     // upgraded to github:<id> the first time that person acts.
     key: login ? `github:${login}` : `git:${email}`,
-    name: name || login || email,
+    // Never the email address: it is personal data that would then be copied
+    // into owners, authors and commit messages and outlive the membership
+    // (issue #357). A neutral label stands in until a real name is given.
+    name: name || login || NEUTRAL_NAME,
     login,
     email,
     // Absent rather than empty for a project-wide member, so a roster written
@@ -373,7 +378,7 @@ export async function addMember({
  * a bookkeeping command destructive, and revoking a collaborator is a decision
  * that belongs on GitHub where it can be seen.
  */
-export async function removeMember({ ref, teamctxDir, projectDir, actor } = {}) {
+export async function removeMember({ ref, teamctxDir, projectDir, actor, onRemoved } = {}) {
   const config = readConfig(teamctxDir);
   const resolved = actor || await resolveActor({ config, cwd: projectDir });
   const displayName = await resolveDisplayName({ actor: resolved, config, teamctxDir });
@@ -383,9 +388,49 @@ export async function removeMember({ ref, teamctxDir, projectDir, actor } = {}) 
   const member = findMember(members, ref);
   if (!member) throw new MemberNotFoundError(ref);
 
+  // A manager is never removed this way. Removal scrubs the person's address
+  // from the project, but a manager's address is load-bearing — it is how the
+  // gate recognises them and how access they lent is matched back (issue #357).
+  // Step them down first, then remove the member they become.
+  const asActor = { key: member.key, email: member.email || null, login: member.login || null };
+  if (managerKeys(config).some(mk => matchesActor(mk, asActor))) {
+    throw new ManagerCannotBeRemovedError(member.name);
+  }
+
+  // Take the entry off the roster, then scrub what is left: a `git:<email>` key
+  // re-pointed to an opaque form, a display name that is the address rewritten,
+  // the `addedBy` references on anyone this person added. One commit covers both.
   writeConfig({ ...config, members: members.filter(m => m !== member) }, teamctxDir);
+  const scrub = member.email
+    ? scrubMemberFromProject({ teamctxDir, email: member.email })
+    : { scrubbed: 0, files: [] };
+
   const git = await commitAndPush(config, `member: remove ${member.name} by ${displayName}`, projectDir, resolved);
-  return { member, stillHasRepoAccess: !!member.login, ...git };
+
+  // The hosted server keeps email-keyed lists the repo cannot reach — the
+  // person's project picker and the record of a key they added. Cleared best
+  // effort, after the roster is the record either way.
+  if (onRemoved && member.email) {
+    try { await onRemoved(member); } catch { /* the roster is the record */ }
+  }
+
+  return {
+    member,
+    stillHasRepoAccess: !!member.login,
+    scrub,
+    // Past commits like `member: add <address>` cannot be rewritten on a shared
+    // branch; the caller tells the manager so when an address was in play.
+    addressInHistory: !!member.email,
+    ...git,
+  };
+}
+
+export class ManagerCannotBeRemovedError extends Error {
+  constructor(name) {
+    super(`${name} manages this project and cannot be removed as a member. `
+      + 'Hand the primary role over or remove them as a co-manager first, then remove the member.');
+    this.code = 'MANAGER_CANNOT_BE_REMOVED';
+  }
 }
 
 export class MemberNameIsAgentError extends Error {
