@@ -14,7 +14,7 @@ import { mcpUrl } from '../../../src/views/mcp-url.js';
 import { readConfig } from '../../../src/storage.js';
 import { managersOf, emailOfKey } from '../../../src/managers.js';
 import { resolveGoogleMember } from '../../../src/oauth/member-access.js';
-import { projectRepoToken } from '../../../src/oauth/repo-access.js';
+import { projectRepoToken, lentAccessBroken as lentAccessBrokenMarker } from '../../../src/oauth/repo-access.js';
 import { primaryEmail } from '../../../src/oauth/github-identity.js';
 import {
   isAgentToken, verifyAgentToken, touchAgent, readAgentKey, markAgentKeyFailed,
@@ -365,6 +365,10 @@ export default async function handler(req, res) {
     __backend: 'github', owner, repo, ref, ghToken, baseUrl: baseUrl(req),
     // How a link-output staleness check reads the file server-side (#248).
     authFor,
+    // get_status asks this only when it runs, so the common tool call pays no
+    // extra store read: true when the project's lent GitHub credential has been
+    // recorded as lapsed (#364).
+    lentAccessBroken: async () => !!(await lentAccessBrokenMarker(owner, repo)),
     // What holds an agent to its tools — see mcp/server.js.
     ...(agent ? { agent } : {}),
     // Taken out again by handleMcpHttp before the server is built.

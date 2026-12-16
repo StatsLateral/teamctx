@@ -1,6 +1,12 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { __resetMemory, kvSet, keys } from './kv.js';
+import { __resetMemory, kvSet, kvGet, keys } from './kv.js';
 import { resolveGoogleMember, MemberAccessError } from './member-access.js';
+import { lentAccessBroken } from './repo-access.js';
+
+// A project on a GitHub App installation mints its own token; stub the mint so
+// the one App-backed test below never reaches the network. No other test here
+// sets an installation, so this does not affect the lent-path cases.
+vi.mock('./github-app.js', () => ({ installationTokenFor: vi.fn(async () => 'ghs-install-token') }));
 
 const OWNER = 'acme';
 const REPO = 'ledger';
@@ -81,7 +87,7 @@ describe('a member who signed in with Google', () => {
   it('is refused when the project has lent nothing', async () => {
     mockConfigFetch();
     await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO }))
-      .rejects.toThrow(/has not lent GitHub access/);
+      .rejects.toThrow(/has not turned on GitHub access/);
   });
 
   it('cannot reach a project other than the one the credential was lent to', async () => {
@@ -91,7 +97,7 @@ describe('a member who signed in with Google', () => {
     await lend();
     const fetchMock = mockConfigFetch();
     await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: 'secrets' }))
-      .rejects.toThrow(/has not lent GitHub access/);
+      .rejects.toThrow(/has not turned on GitHub access/);
     expect(fetchMock, 'no repo should be read at all').not.toHaveBeenCalled();
   });
 
@@ -104,11 +110,56 @@ describe('a member who signed in with Google', () => {
       .rejects.toThrow(MemberAccessError);
   });
 
-  it('says so plainly when the lent credential has stopped working', async () => {
+  it('says plainly that the project, not their own sign-in, is at fault when the lent credential has stopped working', async () => {
     await lend();
     mockConfigFetch(CONFIG, { ok: false, status: 401 });
     await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO }))
-      .rejects.toThrow(/can no longer read/);
+      .rejects.toThrow(/access to GitHub has lapsed/);
+  });
+
+  it("points at the manager, and never leaks the lender's address, even when the lent record holds one", async () => {
+    // Thrown before the roster check, so any Google account trying to join a
+    // lapsed project would see this — the lender's email must not be in it, and
+    // the lender is not necessarily the manager anyway.
+    await kvSet(keys.projectGhCred(OWNER, REPO), { token: 'ghp-project', lentById: '1001', lentByLogin: 'manager', lentByEmail: 'ada@example.com' });
+    mockConfigFetch(CONFIG, { ok: false, status: 401 });
+    await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO }))
+      .rejects.toThrow(/ask the project's manager/i);
+    await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO }))
+      .rejects.not.toThrow(/ada@example\.com/);
+  });
+
+  it('does not treat a bare 404 on the config file as a lapse (the repo may simply have no config yet)', async () => {
+    await lend();
+    // A 404 from the contents endpoint is ambiguous — repo gone, or file absent —
+    // so it falls through to the generic message and sets no "lapsed" marker.
+    mockConfigFetch(CONFIG, { ok: false, status: 404 });
+    await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO }))
+      .rejects.not.toThrow(/access to GitHub has lapsed/);
+    expect(await lentAccessBroken(OWNER, REPO)).toBe(null);
+  });
+
+  it('records the lapse so the manager can be told, and clears it once a read goes through', async () => {
+    await lend();
+    // A refusal records the lapse.
+    mockConfigFetch(CONFIG, { ok: false, status: 401 });
+    await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO })).rejects.toThrow();
+    expect(await lentAccessBroken(OWNER, REPO)).toBeTruthy();
+    // A later read that succeeds clears it — the lapse is over.
+    mockConfigFetch();
+    await resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO });
+    expect(await lentAccessBroken(OWNER, REPO)).toBe(null);
+  });
+
+  it('never records a lapse for a project on the GitHub App (it does not use the lent path)', async () => {
+    // The App mints its own tokens and owns its own failures, so a refusal on an
+    // App-backed read must not be written as a lapsed *lending*. Assert the raw
+    // marker key directly, since the read helper also suppresses it when an
+    // installation exists.
+    await kvSet(keys.projectInstallation(OWNER, REPO), { installationId: 55 });
+    mockConfigFetch(CONFIG, { ok: false, status: 401 });
+    await expect(resolveGoogleMember({ googleUser: google('mia@example.com'), owner: OWNER, repo: REPO })).rejects.toThrow();
+    expect(await kvGet(keys.projectLentBroken(OWNER, REPO))).toBeFalsy();
   });
 });
 

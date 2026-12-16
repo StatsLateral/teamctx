@@ -20,7 +20,7 @@ import { managerKeys, matchesActor } from '../review.js';
 import { flaggedInProject, projectRecords } from '../project-records.js';
 import { markNeedsReview, restingOn } from '../impact.js';
 import { kvGet, keys } from './kv.js';
-import { projectRepoToken } from './repo-access.js';
+import { projectRepoCredential, flagLentAccessBroken, clearLentAccessBroken } from './repo-access.js';
 import { githubIdsFor } from './ai-keys.js';
 
 /**
@@ -78,8 +78,8 @@ async function accessFor({ owner, repo, user }) {
     };
   }
   if (!user.email) throw new ProjectViewError('Your sign-in did not come with a verified email address.');
-  const lentToken = await projectRepoToken(owner, repo);
-  if (!lentToken) {
+  const cred = await projectRepoCredential(owner, repo);
+  if (!cred) {
     throw new ProjectViewError(
       `${owner}/${repo} has not lent GitHub access, so it cannot be read on behalf of a Google sign-in. `
       + 'Its manager can turn that on from the settings page.');
@@ -87,7 +87,11 @@ async function accessFor({ owner, repo, user }) {
   // The roster check happens once the project is open, against the config this
   // page reads anyway — the connector's own check, without a second fetch.
   return {
-    ghToken: lentToken,
+    ghToken: cred.token,
+    // Whether this is the legacy lent token, so a refusal of it can be recorded
+    // as a lapsed lending for the manager (#364). An App installation mints its
+    // own fresh tokens and is not what that warning is about.
+    viaLent: cred.via === 'lent',
     actor: {
       key: `git:${String(user.email).toLowerCase()}`,
       name: user.name,
@@ -105,6 +109,19 @@ function membersOn(members, id) {
 }
 
 /**
+ * Record a lapsed lending, best-effort (#364). Writing the marker must never
+ * turn the member's clear "access has lapsed" message into an unrelated store
+ * error, so a failed write is logged and swallowed.
+ */
+async function noteLentLapse(owner, repo, status) {
+  try {
+    await flagLentAccessBroken(owner, repo, status);
+  } catch (err) {
+    console.error(`openProject: recording the lapsed lending for ${owner}/${repo} failed (${err?.name || 'Error'}); showing the lapse message anyway.`);
+  }
+}
+
+/**
  * Open a project as somebody, and run `body` inside it.
  *
  * Every page that reads a project starts the same way: a credential, the
@@ -112,7 +129,7 @@ function membersOn(members, id) {
  * whether they may look at all. Kept in one place so a new page cannot skip one.
  */
 async function openProject({ owner, repo, user }, body) {
-  const { ghToken, actor, checkRoster } = await accessFor({ owner, repo, user });
+  const { ghToken, actor, checkRoster, viaLent } = await accessFor({ owner, repo, user });
   const session = new GithubSession({ owner, repo, ghToken });
   try {
     await session.prefetch();
@@ -123,6 +140,11 @@ async function openProject({ owner, repo, user }, body) {
     // who can fix it is the manager, not them.
     if (/→ 401\b/.test(e.message)) {
       if (!checkRoster) throw new StaleSignInError('GitHub no longer accepts your sign-in. Sign out and sign in again.');
+      // The lent credential just failed for a member: record it so the manager
+      // is shown the lapse, not only this member turned away one at a time (#364).
+      // Best-effort: a store hiccup here must not replace the lapse message below
+      // with an unrelated error.
+      if (viaLent) await noteLentLapse(owner, repo, 401);
       throw new ProjectViewError(
         `${owner}/${repo} is shared through GitHub access its manager lent, and GitHub no longer accepts it. `
         + 'Nothing is wrong with your account. Ask the manager to lend the access again from teamctx Settings.');
@@ -147,11 +169,17 @@ async function openProject({ owner, repo, user }, body) {
       // A Google sign-in reads through the credential the project lent; a 404 on
       // it means that credential can no longer see the repo (its access was
       // removed, or the repo was renamed or moved). The manager fixes it.
+      if (viaLent) await noteLentLapse(owner, repo, 404);
       throw new ProjectViewError(
         `${owner}/${repo} could not be read through the GitHub access its manager lent. `
         + 'Ask the manager to re-check the project’s GitHub access in Settings.');
     }
     throw new ProjectViewError(`${owner}/${repo} could not be read: ${e.message}`);
+  }
+  // The lent credential read went through, so any lapse it had is over (#364).
+  // Best-effort: a store hiccup must not fail a good read; it clears next time.
+  if (viaLent) {
+    try { await clearLentAccessBroken(owner, repo); } catch { /* stale marker clears on the next good read */ }
   }
 
   // Everything this person has proved they are. A sign-in with no GitHub

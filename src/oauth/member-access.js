@@ -1,4 +1,4 @@
-import { projectRepoToken } from './repo-access.js';
+import { projectRepoCredential, flagLentAccessBroken, clearLentAccessBroken } from './repo-access.js';
 import { githubIdsFor } from './ai-keys.js';
 import { memberByEmail } from '../../cli/commands/member.core.js';
 import { actorFromMember } from '../actor.js';
@@ -56,16 +56,47 @@ export async function readConfigJson({ owner, repo, token, ref }) {
 }
 
 export async function resolveGoogleMember({ googleUser, owner, repo }) {
-  const token = await projectRepoToken(owner, repo);
-  if (!token) {
+  const cred = await projectRepoCredential(owner, repo);
+  if (!cred) {
     throw new MemberAccessError(
-      `${owner}/${repo} has not lent GitHub access, so it cannot accept members without a GitHub account yet. `
-      + 'The manager can turn this on from the teamctx settings page.', 'not_lent');
+      `This project (${owner}/${repo}) has not turned on GitHub access, so it cannot yet sign in a member who has no GitHub account. `
+      + "Ask the project's manager to turn it on from the teamctx settings page, then try again.", 'not_lent');
   }
+  const token = cred.token;
 
   // Always the default branch, never a ref the caller names. A removed member
   // could otherwise point at an old branch where they are still listed.
-  const config = await readConfigJson({ owner, repo, token });
+  let config;
+  try {
+    config = await readConfigJson({ owner, repo, token });
+  } catch (e) {
+    // A lent OAuth token GitHub has stopped honouring locks out every member at
+    // once, and only the manager can fix it (#364). A 401 is the unambiguous
+    // signal: the token itself was refused. A bare 404 on the config file is not
+    // — the repo may simply have no `.teamctx/config.json` yet — so it is left to
+    // the generic message rather than raising a false "lapsed" alarm. Record the
+    // 401 so the manager is told, and tell the member plainly that the fault is
+    // on the project's side, not their own sign-in — naming the manager, never
+    // the lender (who need not be the manager, and whose address this would leak
+    // to any Google account, since it is thrown before the roster check).
+    if (cred.via === 'lent' && e.reason === 'config_unreadable_401') {
+      // Recording the lapse must never replace the lapse message with an
+      // unrelated store error — the member should always read why they are out.
+      try { await flagLentAccessBroken(owner, repo, 401); } catch (err) {
+        console.error(`resolveGoogleMember: recording the lapsed lending for ${owner}/${repo} failed (${err?.name || 'Error'}); showing the member the lapse message anyway.`);
+      }
+      throw new MemberAccessError(
+        "This project's access to GitHub has lapsed, so it cannot check who is on the team right now. "
+        + "Ask the project's manager to renew it on the teamctx settings page, then try again.",
+        e.reason);
+    }
+    throw e;
+  }
+  // A read went through on the lent credential, so any lapse it had is over.
+  // Clearing is best-effort: a store hiccup here must not fail a good read.
+  if (cred.via === 'lent') {
+    try { await clearLentAccessBroken(owner, repo); } catch { /* stale marker clears on the next good read */ }
+  }
 
   // An email address is the one identity every surface can agree on: a clone
   // reads it from `git config`, and Google hands it over verified. So a Google
