@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Ask people what they should be called, so nothing shows an email as a name.**
+  A first hosted sign-in now stops once to ask "what should we call you?", and
+  the answer becomes the name on that person's tasks, contributions, history and
+  new commits. It is kept at the person level, so it follows them across every
+  project rather than being asked again per repository; a project manager's
+  roster name still wins for that project, and the chosen name only fills the gap
+  where the roster named nobody. The step is skippable — a skip is remembered, so
+  nobody is nagged at every sign-in — and the name can be set or changed anytime
+  from the settings page (the command line already has `teamctx config name`).
+  Existing members keep working untouched and are asked once, at their next
+  sign-in. Where no name is chosen, the name falls back to the derived one as
+  before, but never to a full email address (#358).
+
 ## [0.6.0] - 2026-12-17
 
 ### Added
