@@ -402,6 +402,12 @@ export const keys = {
    */
   consentPending: token => `oauth:consent-pending:${token}`,
   /**
+   * A stashed sign-in that is waiting on the "what should we call you?" step,
+   * before consent and before any code is issued. One-shot and short-lived,
+   * like the consent token: consumed when the person answers or skips.
+   */
+  namePending: token => `oauth:name-pending:${token}`,
+  /**
    * A standing approval: this signed-in person has let this client, for this
    * redirect origin, in before, so the consent page is skipped next time. Keyed
    * by the hash of the subject so the store never names who approved what.

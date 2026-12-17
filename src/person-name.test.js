@@ -4,13 +4,14 @@ const kvStore = new Map();
 vi.mock('./oauth/kv.js', () => ({
   kvGet: vi.fn(async (k) => (kvStore.has(k) ? kvStore.get(k) : null)),
   kvSet: vi.fn(async (k, v) => { kvStore.set(k, v); }),
+  kvDelete: vi.fn(async (k) => { kvStore.delete(k); }),
   keys: {
     personName: email => `teamctx:person:name:${String(email).toLowerCase()}`,
     personNameById: id => `teamctx:person:name:id:${id}`,
   },
 }));
 
-import { getPersonName, setPersonName, needsNameAsk } from './person-name.js';
+import { getPersonName, setPersonName, needsNameAsk, markNameAsked, clearPersonName } from './person-name.js';
 
 beforeEach(() => { vi.clearAllMocks(); kvStore.clear(); });
 
@@ -49,5 +50,26 @@ describe('person-level chosen name', () => {
     const long = 'x'.repeat(200);
     const stored = await setPersonName({ email: 'a@b.com', name: long });
     expect(stored).toHaveLength(80);
+  });
+
+  it('remembers a skip so the person is not asked again', async () => {
+    await markNameAsked({ email: 'a@b.com', githubId: '5' });
+    expect(await needsNameAsk({ email: 'a@b.com' })).toBe(false);
+    expect(await needsNameAsk({ githubId: '5' })).toBe(false);
+    // ...but no name was invented from it.
+    expect(await getPersonName({ email: 'a@b.com' })).toBe(null);
+  });
+
+  it('a skip marker never clobbers a name already chosen', async () => {
+    await setPersonName({ email: 'a@b.com', name: 'Ada' });
+    await markNameAsked({ email: 'a@b.com' });
+    expect(await getPersonName({ email: 'a@b.com' })).toBe('Ada');
+  });
+
+  it('clears a chosen name back to nothing', async () => {
+    await setPersonName({ email: 'a@b.com', githubId: '9', name: 'Ada' });
+    await clearPersonName({ email: 'a@b.com', githubId: '9' });
+    expect(await getPersonName({ email: 'a@b.com' })).toBe(null);
+    expect(await getPersonName({ githubId: '9' })).toBe(null);
   });
 });

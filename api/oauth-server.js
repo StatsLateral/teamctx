@@ -24,6 +24,7 @@ import {
   adoptGithubRecords, linkGithubIdentity, projectsKnownFor, recordConnectedProject,
 } from '../src/oauth/ai-keys.js';
 import { primaryEmail } from '../src/oauth/github-identity.js';
+import { getPersonName, setPersonName, clearPersonName } from '../src/person-name.js';
 import { lendDecision } from '../src/oauth/lend-decision.js';
 import { GithubSession, listUserOrgs, createRepo, slugifyProjectName, suggestAvailableName, listPushableRepos, repoExistence } from '../src/adapters/github.js';
 import { runWithSession } from '../src/session-context.js';
@@ -50,6 +51,7 @@ import { recordHistoryPage } from '../src/views/record-history-page.js';
 import { RecordNotFoundError } from '../cli/commands/records.core.js';
 import { choosePage, signInPage, lendsNothing } from '../src/views/connect.js';
 import { consentPage } from '../src/views/consent.js';
+import { namePage } from '../src/views/name.js';
 import { homePage } from '../src/views/home.js';
 import { newProjectPage, newProjectSuccessPage, newProjectRetryPage } from '../src/views/new-project.js';
 import { errorPage } from '../src/views/error.js';
@@ -470,6 +472,31 @@ app.post('/oauth/consent', async (req, res) => {
   }
 });
 
+// Asked once, right after a first sign-in, before consent and before any code:
+// "what should we call you?". Skippable. See src/person-name.js.
+app.get('/oauth/name', async (req, res) => {
+  const n = String(req.query.n || '');
+  const rec = provider && n ? await provider.getNamePending(n) : null;
+  if (!rec) return res.status(400).send(errorPage('This sign-in step expired. Start the connection again from your assistant.'));
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(namePage({ identity: rec.identity || rec.subject, nToken: n }));
+});
+
+app.post('/oauth/name', async (req, res) => {
+  const n = String(req.body?.n || '');
+  if (!provider || !n) return res.status(400).send(errorPage('Missing sign-in token.'));
+  // A blank name (whether they pressed Skip or left it empty) carries on with no
+  // name stored; the step is consumed either way.
+  const name = String(req.body?.decision) === 'skip' ? '' : String(req.body?.name || '');
+  try {
+    const redirectTo = await provider.submitName(n, { name, bind: readBindCookie(req) });
+    return res.redirect(303, redirectTo);
+  } catch (e) {
+    const msg = e instanceof OAuthCallbackError ? e.message : 'Could not finish the sign-in.';
+    return res.status(400).send(errorPage(msg));
+  }
+});
+
 async function loginViaGithub(code, baseUrl) {
   const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
     method: 'POST',
@@ -565,6 +592,7 @@ async function renderSettings(req, res, user, { newAgent = null } = {}) {
     try { await adoptGithubRecords({ email: user.email, githubId: user.id, githubLogin: user.login }); } catch { /* best effort */ }
   }
   const existing = await readPersonalKey({ email: user.email, githubId: user.id });
+  const chosenName = await getPersonName({ email: user.email, githubId: user.id });
   const shared = await projectsKeyedBy({ email: user.email, githubId: user.id });
   // A dropdown instead of free text: nobody should have to remember the exact
   // spelling of a repository they already chose once. A Google sign-in has no
@@ -613,7 +641,7 @@ async function renderSettings(req, res, user, { newAgent = null } = {}) {
     : [];
   if (newAgent) res.setHeader('Cache-Control', 'no-store');
   res.send(settingsPage({
-    user, hasKey: !!existing, shared, lent, brokenLent, repos, agents, newAgent, slack, appConfigured, installed, connectors,
+    user, hasKey: !!existing, chosenName: chosenName || '', shared, lent, brokenLent, repos, agents, newAgent, slack, appConfigured, installed, connectors,
     connected: req.query.connected ? String(req.query.connected) : null,
     disconnected: req.query.disconnected ? String(req.query.disconnected) : null,
     secretsMissing: isPersistent() && !secretsConfigured(),
@@ -801,6 +829,21 @@ app.post('/settings/disconnect', async (req, res) => {
   const token = connection?.refreshToken || connection?.accessToken || null;
   if (prov === 'gdrive' && token) await revokeConnectToken({ token });
   res.redirect(303, `/settings?disconnected=${encodeURIComponent(prov)}`);
+});
+
+/**
+ * Set or change the name this person is shown by, person-wide. Empty clears it,
+ * so the name falls back to the derived one (never a full address). This is the
+ * same answer the sign-up step takes, reachable again anytime.
+ */
+app.post('/settings/name', async (req, res) => {
+  const user = await currentUser(req);
+  if (!user) return signInFor(res, '/settings');
+  if (!user.email && !user.id) return res.redirect(303, '/settings');
+  const name = String(req.body?.name || '').trim();
+  if (name) await setPersonName({ email: user.email, githubId: user.id, name });
+  else await clearPersonName({ email: user.email, githubId: user.id });
+  res.redirect(303, '/settings?saved=1');
 });
 
 /** Share a connected cloud account with a project, as its fallback file reader. */

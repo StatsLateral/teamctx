@@ -1,4 +1,4 @@
-import { kvGet, kvSet, keys } from './oauth/kv.js';
+import { kvGet, kvSet, kvDelete, keys } from './oauth/kv.js';
 
 /**
  * The name a person chose for themselves — "what should we call you?" — asked
@@ -25,16 +25,16 @@ function norm(name) {
   return s ? s.slice(0, 80) : '';
 }
 
-/** Read the chosen name for this person, or `null` when they have none yet. */
-export async function getPersonName({ email, githubId } = {}) {
+/** The stored record for this person — `{ name?, asked?, at }` — or null. */
+async function readRecord({ email, githubId } = {}) {
   try {
     if (email) {
       const rec = await kvGet(keys.personName(email));
-      if (rec?.name) return rec.name;
+      if (rec) return rec;
     }
     if (githubId !== undefined && githubId !== null && githubId !== '') {
       const rec = await kvGet(keys.personNameById(githubId));
-      if (rec?.name) return rec.name;
+      if (rec) return rec;
     }
   } catch {
     // A degraded store never blocks a sign-in or a tool call; the name just
@@ -42,6 +42,11 @@ export async function getPersonName({ email, githubId } = {}) {
     return null;
   }
   return null;
+}
+
+/** Read the chosen name for this person, or `null` when they have none yet. */
+export async function getPersonName(id = {}) {
+  return (await readRecord(id))?.name || null;
 }
 
 /**
@@ -60,7 +65,36 @@ export async function setPersonName({ email, githubId, name } = {}) {
   return clean;
 }
 
-/** Whether this person still needs to be asked — no chosen name on file yet. */
-export async function needsNameAsk({ email, githubId } = {}) {
-  return !(await getPersonName({ email, githubId }));
+/**
+ * Clear the chosen name, so it falls back to the derived one again (never a
+ * full address). Used when someone empties the name field in settings.
+ */
+export async function clearPersonName({ email, githubId } = {}) {
+  if (email) await kvDelete(keys.personName(email));
+  if (githubId !== undefined && githubId !== null && githubId !== '') {
+    await kvDelete(keys.personNameById(githubId));
+  }
+}
+
+/**
+ * Mark that this person has been asked, without storing a name — so someone who
+ * skips the question is not nagged again at every sign-in. A later real answer
+ * overwrites this. Never clobbers a name that is already there.
+ */
+export async function markNameAsked({ email, githubId } = {}) {
+  if (await getPersonName({ email, githubId })) return;
+  const rec = { asked: true, at: new Date().toISOString() };
+  if (email) await kvSet(keys.personName(email), rec);
+  if (githubId !== undefined && githubId !== null && githubId !== '') {
+    await kvSet(keys.personNameById(githubId), rec);
+  }
+}
+
+/**
+ * Whether this person still needs the question — no chosen name, and they have
+ * not already been asked (and skipped).
+ */
+export async function needsNameAsk(id = {}) {
+  const rec = await readRecord(id);
+  return !(rec && (rec.name || rec.asked));
 }
