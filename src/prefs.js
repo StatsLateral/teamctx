@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, appendFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { getCurrentSession } from './session-context.js';
+import { getPersonName } from './person-name.js';
 import { getTeamctxDir } from './storage.js';
 import { kvGet, kvSet, keys } from './oauth/kv.js';
 import { isProjectLevel } from './project-level.js';
@@ -30,6 +31,12 @@ import { rosterEntry } from './member-scope.js';
  */
 
 const PREFS_FILE = 'prefs.json';
+
+/** The numeric id behind a `github:<id>` actor key, or null for any other key. */
+function githubIdOf(actor) {
+  const m = /^github:(.+)$/.exec(actor?.key || '');
+  return m ? m[1] : null;
+}
 
 /**
  * CLI callers usually omit `teamctxDir` and let the storage layer find it, so
@@ -151,6 +158,14 @@ export async function resolveIdentity({ actor, config, teamctxDir } = {}) {
   if (actor?.source === 'github') {
     const member = rosterEntry(config, actor);
     if (member?.name) return { name: member.name, source: 'roster' };
+  }
+  // The person's own answer to "what should we call you?", asked once at hosted
+  // sign-up and kept at the person level so it follows them across projects. It
+  // fills the gap only where the roster named nobody. Consulted in hosted mode
+  // alone — a CLI clone's prefs file above already is its one person's name.
+  if (getCurrentSession()) {
+    const chosen = await getPersonName({ email: actor?.email, githubId: githubIdOf(actor) });
+    if (chosen) return { name: chosen, source: 'chosen' };
   }
   if (actor?.name) return { name: actor.name, source: actor.source };
   if (config?.me) return { name: config.me, source: 'config' };

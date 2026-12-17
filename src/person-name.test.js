@@ -1,0 +1,53 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const kvStore = new Map();
+vi.mock('./oauth/kv.js', () => ({
+  kvGet: vi.fn(async (k) => (kvStore.has(k) ? kvStore.get(k) : null)),
+  kvSet: vi.fn(async (k, v) => { kvStore.set(k, v); }),
+  keys: {
+    personName: email => `teamctx:person:name:${String(email).toLowerCase()}`,
+    personNameById: id => `teamctx:person:name:id:${id}`,
+  },
+}));
+
+import { getPersonName, setPersonName, needsNameAsk } from './person-name.js';
+
+beforeEach(() => { vi.clearAllMocks(); kvStore.clear(); });
+
+describe('person-level chosen name', () => {
+  it('returns null and needs an ask when nothing is stored', async () => {
+    expect(await getPersonName({ email: 'a@b.com' })).toBe(null);
+    expect(await needsNameAsk({ email: 'a@b.com' })).toBe(true);
+  });
+
+  it('saves by address and reads it back, case-insensitively', async () => {
+    const stored = await setPersonName({ email: 'Priya@Example.com', name: ' Priya ' });
+    expect(stored).toBe('Priya');
+    expect(await getPersonName({ email: 'priya@example.com' })).toBe('Priya');
+    expect(await needsNameAsk({ email: 'priya@example.com' })).toBe(false);
+  });
+
+  it('is found by numeric id when the sign-in exposed no address', async () => {
+    await setPersonName({ githubId: '12345', name: 'Sam' });
+    expect(await getPersonName({ githubId: '12345' })).toBe('Sam');
+    // ...and the address lookup for a different person stays empty.
+    expect(await getPersonName({ email: 'nobody@example.com' })).toBe(null);
+  });
+
+  it('writes under both identifiers so either arrival finds the name', async () => {
+    await setPersonName({ email: 'sam@example.com', githubId: '7', name: 'Sam' });
+    expect(await getPersonName({ email: 'sam@example.com' })).toBe('Sam');
+    expect(await getPersonName({ githubId: '7' })).toBe('Sam');
+  });
+
+  it('refuses a blank name and stores nothing', async () => {
+    expect(await setPersonName({ email: 'a@b.com', name: '   ' })).toBe('');
+    expect(await getPersonName({ email: 'a@b.com' })).toBe(null);
+  });
+
+  it('caps an over-long name', async () => {
+    const long = 'x'.repeat(200);
+    const stored = await setPersonName({ email: 'a@b.com', name: long });
+    expect(stored).toHaveLength(80);
+  });
+});

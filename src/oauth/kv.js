@@ -497,6 +497,19 @@ export const keys = {
    */
   prefs: (actorKey, owner, repo) => `teamctx:prefs:${actorKey}:${owner}/${repo}`,
   /**
+   * The name a person chose for themselves at sign-up ("what should we call
+   * you?"), kept at the person level so it follows them across every project
+   * rather than being re-asked per project. Keyed by address, since both a
+   * GitHub and a Google sign-in carry one and it is how the two are already
+   * tied together elsewhere. Long-lived. See src/person-name.js.
+   */
+  personName: email => `teamctx:person:name:${String(email).toLowerCase()}`,
+  /**
+   * The same chosen name, for a GitHub sign-in that exposed no address at all,
+   * keyed by the numeric id so that person is still only asked once.
+   */
+  personNameById: githubId => `teamctx:person:name:id:${githubId}`,
+  /**
    * An agent token, by the SHA-256 of the token. The token itself is shown to
    * the manager once and never stored, so a read of the store hands nobody a
    * working credential. Long-lived, until revoked.
