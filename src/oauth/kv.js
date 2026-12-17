@@ -402,6 +402,12 @@ export const keys = {
    */
   consentPending: token => `oauth:consent-pending:${token}`,
   /**
+   * A stashed sign-in that is waiting on the "what should we call you?" step,
+   * before consent and before any code is issued. One-shot and short-lived,
+   * like the consent token: consumed when the person answers or skips.
+   */
+  namePending: token => `oauth:name-pending:${token}`,
+  /**
    * A standing approval: this signed-in person has let this client, for this
    * redirect origin, in before, so the consent page is skipped next time. Keyed
    * by the hash of the subject so the store never names who approved what.
@@ -496,6 +502,19 @@ export const keys = {
    * config.json — see src/prefs.js. Long-lived.
    */
   prefs: (actorKey, owner, repo) => `teamctx:prefs:${actorKey}:${owner}/${repo}`,
+  /**
+   * The name a person chose for themselves at sign-up ("what should we call
+   * you?"), kept at the person level so it follows them across every project
+   * rather than being re-asked per project. Keyed by address, since both a
+   * GitHub and a Google sign-in carry one and it is how the two are already
+   * tied together elsewhere. Long-lived. See src/person-name.js.
+   */
+  personName: email => `teamctx:person:name:${String(email).toLowerCase()}`,
+  /**
+   * The same chosen name, for a GitHub sign-in that exposed no address at all,
+   * keyed by the numeric id so that person is still only asked once.
+   */
+  personNameById: githubId => `teamctx:person:name:id:${githubId}`,
   /**
    * An agent token, by the SHA-256 of the token. The token itself is shown to
    * the manager once and never stored, so a read of the store hands nobody a
