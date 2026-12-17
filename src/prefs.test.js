@@ -254,6 +254,13 @@ describe('person-level chosen name (hosted sign-up answer)', () => {
       .toEqual({ name: 'Lead Dev', source: 'roster' });
   });
 
+  it('never overrides the roster name for a Google member either', async () => {
+    kvStore.set('teamctx:person:name:priya@example.com', { name: 'Priya' });
+    const config = { members: [{ key: 'git:priya@example.com', name: 'Lead Designer' }] };
+    expect(await resolveIdentity({ actor: GOOG, config, teamctxDir }))
+      .toEqual({ name: 'Lead Designer', source: 'roster' });
+  });
+
   it('yields to a per-project override set with `config name`', async () => {
     kvStore.set('teamctx:person:name:id:42', { name: 'Satyagya' });
     await writePrefs(GH, { name: 'satya-on-this-repo' }, teamctxDir);

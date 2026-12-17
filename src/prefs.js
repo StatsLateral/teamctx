@@ -150,12 +150,16 @@ export async function resolveActiveWorkstream({ actor, config, teamctxDir } = {}
 export async function resolveIdentity({ actor, config, teamctxDir } = {}) {
   const prefs = await readPrefs(actor, teamctxDir);
   if (prefs.name) return { name: prefs.name, source: 'override' };
-  // A GitHub sign-in that the roster names is called what the manager called
-  // them, not their GitHub login. A Google sign-in already is — its identity is
-  // the roster entry — and a member named one way through Google and another
-  // through GitHub was two people: tasks assigned to "Ashutosh" never reached
-  // "satyagya1", and an assistant filled the gap by guessing from the project.
-  if (actor?.source === 'github') {
+  // The name the manager gave a signed-in member on the roster wins over
+  // anything they derived or chose for themselves. A GitHub sign-in would
+  // otherwise show their login; a Google sign-in, their Google profile name.
+  // Consult the roster for either — before the person's own chosen name below —
+  // so a manager's roster name is never beaten by the name a Google member set
+  // for themselves. (A member named one way through Google and another through
+  // GitHub was two people: tasks assigned to "Ashutosh" never reached
+  // "satyagya1".) A local clone (source 'git') is left out on purpose: one
+  // clone is one person, and their own git-config name is theirs to keep.
+  if (actor?.source === 'github' || actor?.source === 'google') {
     const member = rosterEntry(config, actor);
     if (member?.name) return { name: member.name, source: 'roster' };
   }
