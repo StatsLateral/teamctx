@@ -25,6 +25,11 @@ function norm(name) {
   return s ? s.slice(0, 80) : '';
 }
 
+/** Whether a GitHub id is present (0 is not a real id, but '' and null are the gaps). */
+function hasId(githubId) {
+  return githubId !== undefined && githubId !== null && githubId !== '';
+}
+
 /** The stored record for this person — `{ name?, asked?, at }` — or null. */
 async function readRecord({ email, githubId } = {}) {
   try {
@@ -57,11 +62,13 @@ export async function getPersonName(id = {}) {
 export async function setPersonName({ email, githubId, name } = {}) {
   const clean = norm(name);
   if (!clean) return '';
+  // Keep the identifiers in the record itself, so a later clear that knows only
+  // one of them can still find and remove the other copy.
   const rec = { name: clean, at: new Date().toISOString() };
+  if (email) rec.email = email;
+  if (hasId(githubId)) rec.githubId = githubId;
   if (email) await kvSet(keys.personName(email), rec);
-  if (githubId !== undefined && githubId !== null && githubId !== '') {
-    await kvSet(keys.personNameById(githubId), rec);
-  }
+  if (hasId(githubId)) await kvSet(keys.personNameById(githubId), rec);
   return clean;
 }
 
@@ -70,10 +77,15 @@ export async function setPersonName({ email, githubId, name } = {}) {
  * full address). Used when someone empties the name field in settings.
  */
 export async function clearPersonName({ email, githubId } = {}) {
-  if (email) await kvDelete(keys.personName(email));
-  if (githubId !== undefined && githubId !== null && githubId !== '') {
-    await kvDelete(keys.personNameById(githubId));
-  }
+  // Read the record first and remove it under every identifier it was stored
+  // with, not only the ones this caller happens to know. A /me clear in a Google
+  // session knows no GitHub id; without this the id-keyed copy would survive and
+  // a later id-only read would resurrect the old name.
+  const rec = await readRecord({ email, githubId });
+  const emails = new Set([email, rec?.email].filter(Boolean));
+  const ids = new Set([githubId, rec?.githubId].filter(hasId));
+  for (const e of emails) await kvDelete(keys.personName(e));
+  for (const id of ids) await kvDelete(keys.personNameById(id));
 }
 
 /**
@@ -84,10 +96,10 @@ export async function clearPersonName({ email, githubId } = {}) {
 export async function markNameAsked({ email, githubId } = {}) {
   if (await getPersonName({ email, githubId })) return;
   const rec = { asked: true, at: new Date().toISOString() };
+  if (email) rec.email = email;
+  if (hasId(githubId)) rec.githubId = githubId;
   if (email) await kvSet(keys.personName(email), rec);
-  if (githubId !== undefined && githubId !== null && githubId !== '') {
-    await kvSet(keys.personNameById(githubId), rec);
-  }
+  if (hasId(githubId)) await kvSet(keys.personNameById(githubId), rec);
 }
 
 /**

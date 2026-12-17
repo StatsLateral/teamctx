@@ -72,4 +72,14 @@ describe('person-level chosen name', () => {
     expect(await getPersonName({ email: 'a@b.com' })).toBe(null);
     expect(await getPersonName({ githubId: '9' })).toBe(null);
   });
+
+  it('clearing with only the address still removes the id-keyed copy', async () => {
+    // Set with both identifiers (a GitHub sign-in), then clear from a session
+    // that knows only the address (a Google /me): the id copy must not survive
+    // to resurrect the old name on the next id-only read.
+    await setPersonName({ email: 'a@b.com', githubId: '9', name: 'Ada' });
+    await clearPersonName({ email: 'a@b.com' });
+    expect(await getPersonName({ email: 'a@b.com' })).toBe(null);
+    expect(await getPersonName({ githubId: '9' })).toBe(null);
+  });
 });
