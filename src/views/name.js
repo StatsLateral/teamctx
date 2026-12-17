@@ -37,13 +37,12 @@ export function namePage({ identity, nToken, suggestion }) {
 <body>
   <div class="card">
     <h1>What should we call you?</h1>
-    <p>This is the name shown on your tasks, contributions and the project history. You can change it anytime in settings.</p>
+    <p>The name shown on your work. Change it anytime.</p>
     <form method="POST" action="/oauth/name">
       <input type="hidden" name="n" value="${escape(nToken)}">
       <input type="text" name="name" autofocus autocomplete="name" maxlength="80" placeholder="${placeholder}" aria-label="Your name">
-      <p class="hint">Signed in as ${escape(identity)}.</p>
       <div class="row">
-        <button type="submit" name="decision" value="skip">Skip for now</button>
+        <button type="submit" name="decision" value="skip">Skip</button>
         <button type="submit" name="decision" value="save" class="save">Save</button>
       </div>
     </form>

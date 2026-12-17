@@ -233,7 +233,7 @@ export const navBar = ({ user, current }) => {
     ${user?.id ? link('/settings/new-project', 'New project') : ''}
   </span>
   <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch between light and dark"></button>
-  <span class="who muted">${user ? `${esc(user.login || user.email || '')}
+  <span class="who muted">${user ? `<a href="/me">${esc(user.name || user.login || user.email || '')}</a>
       <form method="POST" action="/settings/logout" style="display:inline;margin:0">
         <button type="submit" class="link">Sign out</button>
       </form>` : '<a href="/signin">Sign in</a>'}</span>

@@ -41,14 +41,13 @@ describe('the settings page has a shape', () => {
 
   it('gives every section its own heading', async () => {
     // The AI-key section had none, so it read as a continuation of the header.
-    // Sections: name, AI key, Connected accounts, project key, lend access,
-    // agents, Slack.
-    expect(count(await settings(), /<h2>/g)).toBe(7);
+    // Sections: AI key, Connected accounts, project key, lend access, agents, Slack.
+    expect(count(await settings(), /<h2>/g)).toBe(6);
   });
 
   it('separates sections with cards rather than rules', async () => {
     const body = await settings();
-    expect(count(body, /class="card"/g)).toBe(7);
+    expect(count(body, /class="card"/g)).toBe(6);
     expect(count(body, /<hr/g)).toBe(0);
   });
 

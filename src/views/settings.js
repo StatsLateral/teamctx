@@ -9,7 +9,7 @@ const CONN_LABEL = { gdrive: 'Google Drive', dropbox: 'Dropbox', m365: 'Microsof
  * agents. Moved here whole from the routes file — see src/views/theme.js.
  */
 export const settingsPage = ({
-  user, hasKey, chosenName = '', saved, error, confirmRemove = null, shared = [], lent = [], brokenLent = [], repos = [], agents = [], newAgent = null, rotated = [], stillShared = [], slack = [], secretsMissing = false, appConfigured = false, installed = [], connectors = [], connected = null, disconnected = null }) => shell('Settings', `
+  user, hasKey, saved, error, confirmRemove = null, shared = [], lent = [], brokenLent = [], repos = [], agents = [], newAgent = null, rotated = [], stillShared = [], slack = [], secretsMissing = false, appConfigured = false, installed = [], connectors = [], connected = null, disconnected = null }) => shell('Settings', `
 ${navBar({ user, current: '/settings' })}
 <h1>Settings</h1>
 ${secretsMissing ? '<div class="bad">An administrator must set <code>TEAMCTX_SECRET_KEYS</code> on this deployment before a key or credential can be saved — until then those writes are refused rather than stored in the clear.</div>' : ''}
@@ -46,19 +46,6 @@ token now — it is not shown again, and it is not stored anywhere it can be rea
 </div>` : ''}
 
 <div class="cols">
-<section class="card">
-<h2>Your name</h2>
-<p class="muted">What you are called on your tasks, contributions and the project
-history. Kept against you, not any one project, so it follows you everywhere. A
-project manager can still set a different name for you on their roster.</p>
-<form method="POST" action="/settings/name">
-  <label for="displayName">Your name</label>
-  <input id="displayName" name="name" type="text" maxlength="80" autocomplete="name"
-    value="${esc(chosenName)}" placeholder="e.g. Priya Nair">
-  <button type="submit">Save</button>
-</form>
-</section>
-
 <section class="card">
 <h2>Your AI key</h2>
 <p class="muted">Used only by the tools that call a model. Stored against your

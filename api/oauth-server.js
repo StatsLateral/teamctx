@@ -52,6 +52,7 @@ import { RecordNotFoundError } from '../cli/commands/records.core.js';
 import { choosePage, signInPage, lendsNothing } from '../src/views/connect.js';
 import { consentPage } from '../src/views/consent.js';
 import { namePage } from '../src/views/name.js';
+import { profilePage } from '../src/views/profile.js';
 import { homePage } from '../src/views/home.js';
 import { newProjectPage, newProjectSuccessPage, newProjectRetryPage } from '../src/views/new-project.js';
 import { errorPage } from '../src/views/error.js';
@@ -148,7 +149,10 @@ app.get('/', async (req, res) => {
         ...(await projectsKnownFor(user.email)),
       ])].sort()
     : [];
-  res.send(homePage({ user, projects }));
+  // A gentle nudge for someone who signed in before we asked (or skipped): set a
+  // name, so nothing shows a derived one. Only when signed in and none is set.
+  const needsName = user ? !(await getPersonName({ email: user.email, githubId: user.id })) : false;
+  res.send(homePage({ user, projects, needsName }));
 });
 
 // ---- Health / config check -------------------------------------------
@@ -592,7 +596,6 @@ async function renderSettings(req, res, user, { newAgent = null } = {}) {
     try { await adoptGithubRecords({ email: user.email, githubId: user.id, githubLogin: user.login }); } catch { /* best effort */ }
   }
   const existing = await readPersonalKey({ email: user.email, githubId: user.id });
-  const chosenName = await getPersonName({ email: user.email, githubId: user.id });
   const shared = await projectsKeyedBy({ email: user.email, githubId: user.id });
   // A dropdown instead of free text: nobody should have to remember the exact
   // spelling of a repository they already chose once. A Google sign-in has no
@@ -641,7 +644,7 @@ async function renderSettings(req, res, user, { newAgent = null } = {}) {
     : [];
   if (newAgent) res.setHeader('Cache-Control', 'no-store');
   res.send(settingsPage({
-    user, hasKey: !!existing, chosenName: chosenName || '', shared, lent, brokenLent, repos, agents, newAgent, slack, appConfigured, installed, connectors,
+    user, hasKey: !!existing, shared, lent, brokenLent, repos, agents, newAgent, slack, appConfigured, installed, connectors,
     connected: req.query.connected ? String(req.query.connected) : null,
     disconnected: req.query.disconnected ? String(req.query.disconnected) : null,
     secretsMissing: isPersistent() && !secretsConfigured(),
@@ -832,18 +835,27 @@ app.post('/settings/disconnect', async (req, res) => {
 });
 
 /**
- * Set or change the name this person is shown by, person-wide. Empty clears it,
- * so the name falls back to the derived one (never a full address). This is the
- * same answer the sign-up step takes, reachable again anytime.
+ * Your profile: just the name you are shown by. A small page of its own, off the
+ * nav, rather than buried in the busy settings page. This is the same answer the
+ * sign-up step takes, reachable again anytime.
  */
-app.post('/settings/name', async (req, res) => {
+app.get('/me', async (req, res) => {
   const user = await currentUser(req);
-  if (!user) return signInFor(res, '/settings');
-  if (!user.email && !user.id) return res.redirect(303, '/settings');
+  if (!user) return signInFor(res, '/me');
+  const chosenName = await getPersonName({ email: user.email, githubId: user.id });
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(profilePage({ user, chosenName: chosenName || '', saved: req.query.saved === '1' }));
+});
+
+/** Set or change the name, person-wide. Empty clears it back to the derived one. */
+app.post('/me', async (req, res) => {
+  const user = await currentUser(req);
+  if (!user) return signInFor(res, '/me');
+  if (!user.email && !user.id) return res.redirect(303, '/me');
   const name = String(req.body?.name || '').trim();
   if (name) await setPersonName({ email: user.email, githubId: user.id, name });
   else await clearPersonName({ email: user.email, githubId: user.id });
-  res.redirect(303, '/settings?saved=1');
+  res.redirect(303, '/me?saved=1');
 });
 
 /** Share a connected cloud account with a project, as its fallback file reader. */

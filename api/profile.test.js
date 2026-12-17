@@ -4,8 +4,9 @@ import { kvSet, keys, __resetMemory } from '../src/oauth/kv.js';
 import { getPersonName, setPersonName } from '../src/person-name.js';
 
 /**
- * The settings page lets a person set the name they are shown by, person-wide,
- * and change it later — the same answer the sign-up step takes.
+ * The name you are shown by lives on its own small profile page off the nav,
+ * not in the dense settings page — and a first-run banner on the home page
+ * points there until it is set.
  */
 let server, base;
 
@@ -17,8 +18,6 @@ beforeAll(async () => {
 });
 afterAll(() => server?.close());
 
-// Signed in as a GitHub user with an address, with api.github.com stubbed so the
-// page does not reach the network for a repository list.
 async function withSession(fn) {
   __resetMemory();
   await kvSet(keys.session('s'), { id: '77', login: 'ada', name: 'Ada', email: 'ada@example.com', token: 't' });
@@ -31,39 +30,58 @@ async function withSession(fn) {
 
 const cookie = { cookie: 'teamctx_sid=s' };
 
-describe('setting your name from settings', () => {
-  it('shows a "Your name" section, pre-filled with the chosen name', async () => {
+describe('the profile page', () => {
+  it('shows a name field, pre-filled with the chosen name', async () => {
     await withSession(async (real) => {
       await setPersonName({ email: 'ada@example.com', githubId: '77', name: 'Ada Lovelace' });
-      const body = await (await real(`${base}/settings`, { headers: cookie })).text();
-      expect(body).toContain('>Your name<');
+      const body = await (await real(`${base}/me`, { headers: cookie })).text();
+      expect(body).toContain('Your profile');
       expect(body).toContain('value="Ada Lovelace"');
     });
   });
 
-  it('saves a name posted to /settings/name, person-wide', async () => {
+  it('saves a name posted to /me, person-wide, trimmed', async () => {
     await withSession(async (real) => {
-      const res = await real(`${base}/settings/name`, {
+      const res = await real(`${base}/me`, {
         method: 'POST', redirect: 'manual',
         headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' },
         body: 'name=%20Ada%20Lovelace%20',
       });
       expect(res.status).toBe(303);
-      // Trimmed, and found by either identifier.
       expect(await getPersonName({ email: 'ada@example.com' })).toBe('Ada Lovelace');
       expect(await getPersonName({ githubId: '77' })).toBe('Ada Lovelace');
     });
   });
 
-  it('clears the name when the field is submitted empty', async () => {
+  it('clears the name when submitted empty', async () => {
     await withSession(async (real) => {
       await setPersonName({ email: 'ada@example.com', githubId: '77', name: 'Ada' });
-      await real(`${base}/settings/name`, {
+      await real(`${base}/me`, {
         method: 'POST', redirect: 'manual',
         headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' },
         body: 'name=',
       });
       expect(await getPersonName({ email: 'ada@example.com' })).toBe(null);
+    });
+  });
+
+  it('the nav links to the profile page', async () => {
+    await withSession(async (real) => {
+      const body = await (await real(`${base}/me`, { headers: cookie })).text();
+      expect(body).toMatch(/href="\/me"/);
+    });
+  });
+});
+
+describe('the home page nudges a nameless person', () => {
+  it('shows a "set your name" banner only until a name is chosen', async () => {
+    await withSession(async (real) => {
+      const before = await (await real(`${base}/`, { headers: cookie })).text();
+      expect(before).toContain('Set your name');
+
+      await setPersonName({ email: 'ada@example.com', githubId: '77', name: 'Ada' });
+      const after = await (await real(`${base}/`, { headers: cookie })).text();
+      expect(after).not.toContain('Set your name');
     });
   });
 });
