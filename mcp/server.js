@@ -54,7 +54,8 @@ import {
   scopeFor, assertInScope, inScope, visibleWorkstreams, defaultWorkstream,
 } from '../src/member-scope.js';
 import { isProjectLevel, resolveTarget, targetLabel } from '../src/project-level.js';
-import { resolveActiveWorkstream, resolveIdentity, resolveDisplayName } from '../src/prefs.js';
+import { resolveActiveWorkstream, resolveIdentity, resolveDisplayName, writePrefs } from '../src/prefs.js';
+import { setPersonName, clearPersonName } from '../src/person-name.js';
 import { isBrokenGate } from '../src/manager-repair.js';
 import { listManagers, addManager, removeManager, transferManager } from '../cli/commands/manager.core.js';
 import { keyCheckFor, lendCheckFor, stepOutCheckFor } from '../src/oauth/manager-checks.js';
@@ -674,6 +675,17 @@ export const TOOLS = [
     },
   },
   {
+    name: 'set_my_name',
+    description: "Sets the name you are shown by — on your tasks, contributions, history and new commits — across every project, not just this one. This is your own name for yourself; a project's manager can still set a different one for you on their roster, which wins there. Call it when the user says what to call them (\"call me Priya\"). Pass an empty string to clear it back to the derived name. Never writes an email address as a name." + REPORT,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'What to call you. Empty string clears it.' },
+      },
+      required: ['name'], additionalProperties: false,
+    },
+  },
+  {
     name: 'member_add',
     description: RISKY + "adds a person to the project roster and commits. Manager-gated against the authenticated caller. Takes a GitHub username or an email address — only a username can be invited to the repository, since GitHub's collaborator endpoint takes no email. Set invite:true to also send a repository invitation, which they must accept before they can clone. Without it they are on the roster but have no access, which looks the same to a manager and is not. Pass `workstreams` to put them on named parts of the work rather than the whole project. Refused while the project has nothing written in it, or while a named workstream has nothing of its own — somebody arriving must have something to read; the refusal says what to add, and `contribute` is how you add it. Confirm the person and whether to invite before calling. Returns `connectUrl` — the link they need to reach the project from their own assistant — so send it to them in the same reply; adding somebody without giving them the link invites nobody. When it comes back null, say why rather than reporting a clean success." + REPORT,
     inputSchema: {
@@ -810,7 +822,7 @@ const IDEMPOTENT_TOOLS = new Set([
   'task_done', 'task_reopen', 'task_assign', 'task_link', 'role_assign',
   'workstream_use', 'member_scope', 'member_external', 'member_rm', 'task_rm',
   'manager_remove', 'set_review_policy', 'config_set', 'repair_manager_gate',
-  'task_compile',
+  'task_compile', 'set_my_name',
 ]);
 
 export function annotationsFor(name) {
@@ -2526,6 +2538,30 @@ export function makeHandlers(projectRoot) {
         ? (committed ? ' Committed to the repo.' : ' Nothing was committed — the value was already stored.')
         : '';
       return textResult({ ...r, committed, reportBack: `Tell the user: ${what}${landed}${notes}` });
+    },
+
+    async set_my_name({ name } = {}) {
+      const teamctxDir = dir();
+      const config = readConfig(teamctxDir);
+      const actor = await resolveActor({ config, cwd: gitCwd });
+      const clean = typeof name === 'string' ? name.trim().slice(0, 80) : '';
+      if (isHosted) {
+        // Hosted: the name lives at the person level, keyed by their identity, so
+        // it follows them across projects. Never written to the repo.
+        const m = /^github:(.+)$/.exec(actor?.key || '');
+        const person = { email: actor?.email, githubId: m ? m[1] : null };
+        if (clean) await setPersonName({ ...person, name: clean });
+        else await clearPersonName(person);
+      } else {
+        // Local: one clone is one person, so the per-actor prefs file already is
+        // their name. Empty clears the override so it derives again.
+        await writePrefs(actor, { name: clean || null }, teamctxDir);
+      }
+      const identity = await resolveIdentity({ actor, config, teamctxDir });
+      const what = clean
+        ? `your name is now ${JSON.stringify(identity.name)} on your tasks, contributions and new commits, across every project`
+        : `your chosen name is cleared — you are shown as ${JSON.stringify(identity.name)} again`;
+      return textResult({ name: identity.name, cleared: !clean, reportBack: `Tell the user: ${what}.` });
     },
   };
 }
