@@ -31,6 +31,11 @@ export function namePage({ identity, nToken, suggestion }) {
   .row { display: flex; gap: .75rem; margin-top: 1.25rem; }
   button { font: inherit; padding: .6rem 1rem; border-radius: 8px; border: 1px solid #8884; cursor: pointer; flex: 1; }
   .save { background: #2563eb; color: #fff; border-color: #2563eb; }
+  /* Save is first in the DOM so pressing Enter in the field submits Save, not
+     Skip (implicit submission picks the first submit button in tree order);
+     the order rules below keep Skip on the left visually. */
+  .skip { order: 1; }
+  .save { order: 2; }
   form { display: contents; }
 </style>
 </head>
@@ -42,8 +47,8 @@ export function namePage({ identity, nToken, suggestion }) {
       <input type="hidden" name="n" value="${escape(nToken)}">
       <input type="text" name="name" autofocus autocomplete="name" maxlength="80" placeholder="${placeholder}" aria-label="Your name">
       <div class="row">
-        <button type="submit" name="decision" value="skip">Skip</button>
         <button type="submit" name="decision" value="save" class="save">Save</button>
+        <button type="submit" name="decision" value="skip" class="skip">Skip</button>
       </div>
     </form>
   </div>
