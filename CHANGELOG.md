@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
 ### Added
 - **Say when a project's lent GitHub access has lapsed.** When the token a
   project lends stops working — GitHub revokes or rotates it — a member who
