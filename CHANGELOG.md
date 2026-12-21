@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Write tools now ask only for what the action needs.** Audited the input
+  fields of every write tool (`contribute`, `task_output`, `task_submit`,
+  `request_upload`, `submit_contribution`, the `member_*` tools) and recorded why
+  each one exists. The free-text fields (`contribute.text`, `task_output.body`)
+  and tool descriptions now tell the assistant to send only what the project or
+  task needs — not the whole conversation, and no unrelated personal or sensitive
+  detail. The `author` override points the caller to leave it out (teamctx
+  records the signed-in caller), and `task_output.prompt` asks for a short line,
+  not the conversation. No fields were dropped — each is the minimum its action
+  needs (#348).
+
 ## [0.6.0] - 2026-12-17
 
 ### Added
