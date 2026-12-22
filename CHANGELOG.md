@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Limit what a stolen read exposes: role-scoped reads, pinned.** A read now
+  returns only the workstreams the caller's authenticated identity is scoped to
+  — already enforced server-side, now covered by a per-role test for every kind
+  of caller (manager, project-wide member, scoped member, external member,
+  agent), so the boundary cannot regress. Recorded decision: `external` stays an
+  advisory label, not a read gate — `member_scope` is the one mechanism, and the
+  manager guide now tells managers to scope everyone (outside advisors
+  especially) to the least of the work they need, and to connect teamctx only in
+  assistants they trust (#350).
+
 ## [0.6.0] - 2026-12-17
 
 ### Added
