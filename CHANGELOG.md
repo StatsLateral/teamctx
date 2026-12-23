@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A task's compiled prompt now carries the work in progress saved on it.**
+  Until now the prompt an assistant is handed was built from the team's approved
+  context alone, so two people working the same task could not see each other's
+  drafts in it, and saving or attaching new work never rebuilt it. The prompt
+  now shows the task's own saved-but-unapproved outputs beneath the approved
+  content — text drafts as a short quoted excerpt, files and linked files as a
+  pointer (no contents) — in a block plainly marked work in progress and not
+  approved context. Compiling rebuilds that block whenever a draft is saved,
+  attached or submitted, and swaps it in place without re-generating the
+  approved half, so the prompt stays current without churn. The drafts are
+  appended as data, never fed into the model that writes the approved half, so
+  nothing in an unapproved draft can steer it; accepted work drops out, having
+  had its review. Approved context is unchanged until the manager approves
+  (#352).
+
 ## [0.6.0] - 2026-12-17
 
 ### Added
