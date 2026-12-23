@@ -176,5 +176,6 @@ want in explicit terms and it will proceed.
 
 ## Related reading
 
+- [Using teamctx safely](mcp-safety.md) — the risks of connecting an assistant, and what to do before you invite anyone
 - [MCP technical reference](mcp.md) — every tool's exact schema and semantics
 - [README](../README.md) — general teamctx intro and CLI usage
