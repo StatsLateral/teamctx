@@ -1,4 +1,13 @@
 import { esc, navBar, shell } from './theme.js';
+import { SAFETY_NOTE, SAFETY_URL } from '../connect-steps.js';
+
+/**
+ * The one-line safety warning shown at the connect step, with a link to the
+ * full page. Same wording for managers and members — both connect, and the risk
+ * is the same for both.
+ */
+export const safetyNoteHtml = () => `<p class="muted safety-note">${esc(SAFETY_NOTE)} `
+  + `<a href="${SAFETY_URL}" target="_blank" rel="noreferrer">Using teamctx safely</a>.</p>`;
 
 /**
  * Signing in: the screen the product's every "Sign in" leads to, and the one
@@ -44,7 +53,8 @@ ${waysInCards({
     googleWhy: lends
       ? 'Google sign-in is not set up on this deployment.'
       : lendsNothing(project || 'This project'),
-  })}`);
+  })}
+${safetyNoteHtml()}`, { extraCss: '.page{padding-top:2rem}' });
 export const signInPage = ({ returnTo = null, ways = { google: true, why: null } } = {}) => {
   // Carried through the provider and back, so signing in returns somebody to
   // the page that asked for it rather than dropping them on settings.
@@ -92,7 +102,8 @@ address. When it asks you to sign in, use the email you were invited with.</p>
 <h2>Or look at the project in your browser</h2>
 <p class="muted">Sign in with the same email to read the project's goal, work and team.</p>
 <p><a class="btn" href="${esc(projectUrl)}">Open the project</a></p>
-</section>`, {
+</section>
+${safetyNoteHtml()}`, {
   script: `(function(){var b=document.getElementById('copy'),s=document.getElementById('copied'),t=document.getElementById('addr').textContent;
 b.addEventListener('click',function(){var done=function(){s.textContent='Copied.'};
 if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done,function(){s.textContent='Select the address and copy it.'});}

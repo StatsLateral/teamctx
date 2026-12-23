@@ -4,6 +4,13 @@
 
 teamctx is pre-1.0. Security fixes are applied to the latest release only.
 
+## Using teamctx safely
+
+For the everyday risks of connecting an assistant to a project — prompt
+injection, reviewing writes, and why teamctx next to other tools is the risky
+combination — see [Using teamctx safely](docs/mcp-safety.md). This page is about
+reporting a vulnerability.
+
 ## Reporting a vulnerability
 
 **Please do not report security issues in public GitHub issues.**

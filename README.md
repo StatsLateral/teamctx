@@ -513,6 +513,7 @@ MIT
 
 - [Installation and quickstart](#quickstart)
 - [MCP manager guide](docs/mcp-manager-guide.md)
+- [Using teamctx safely](docs/mcp-safety.md) — the risks of connecting an assistant, and what to do about them
 - [MCP technical reference](docs/mcp.md)
 - [AI provider configuration](docs/providers.md)
 - [Workstreams](docs/workstreams.md)

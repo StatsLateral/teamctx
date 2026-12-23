@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A plain-language safety page, and a warning at the connect step.** A new
+  `docs/mcp-safety.md` explains, for people connecting a team, what an assistant
+  with teamctx can read and write, what prompt injection is (with a teamctx
+  example), why connecting teamctx next to an email or browsing tool is the
+  risky combination, how teamctx limits the damage (writes wait for the
+  manager's approval; reads are scoped), and what to do — review every write,
+  keep secrets out, connect only the official server, sign out on shared
+  computers. It is linked from the README, the join and manager guides, and
+  `SECURITY.md`, and the connect screen now shows a one-line warning with a link
+  before anyone signs in. Credits the MCP specification's security guidance and
+  OpenAI's "Risks and safety" page without copying them (#349).
+
 ## [0.6.0] - 2026-12-17
 
 ### Added
