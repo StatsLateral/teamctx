@@ -54,7 +54,7 @@ ${waysInCards({
       ? 'Google sign-in is not set up on this deployment.'
       : lendsNothing(project || 'This project'),
   })}
-${safetyNoteHtml()}`);
+${safetyNoteHtml()}`, { extraCss: '.page{padding-top:2rem}' });
 export const signInPage = ({ returnTo = null, ways = { google: true, why: null } } = {}) => {
   // Carried through the provider and back, so signing in returns somebody to
   // the page that asked for it rather than dropping them on settings.
