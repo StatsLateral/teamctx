@@ -248,6 +248,10 @@ gated by identity (`init`, `role_add`, `role_assign`, `workstream_add`,
 `workstream_use`, `review_approve`, `review_reject`, `snapshot_create`,
 `snapshot_approve`, `snapshot_reject`, `config_set`).
 
+Have an idea for teamctx itself? Ask your AI to send it with `send_feedback`:
+it hands back a prefilled GitHub feature-request link for you to review, edit
+and submit — teamctx files nothing on your behalf.
+
 **Manager-focused walkthrough:** if you want to run teamctx entirely from
 your AI client without touching a terminal, see
 [docs/mcp-manager-guide.md](docs/mcp-manager-guide.md). Full technical

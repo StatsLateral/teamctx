@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Send a teamctx feature request from inside your AI client.** A new
+  `send_feedback` MCP tool turns an idea ("I wish teamctx could…") into a
+  prefilled GitHub feature-request link — title and problem filled in — that the
+  user reviews, edits and submits. teamctx files nothing itself: no GitHub token
+  or App permission is involved, nothing is held server-side, and nothing is
+  posted until the user presses Submit, so it works in every MCP client. The tool
+  description tells the assistant to keep team and project content out of the
+  request, since the issue is public, and the title and body are clipped and
+  URL-encoded so the link always holds (#378).
+
 ## [0.6.0] - 2026-12-17
 
 ### Added
