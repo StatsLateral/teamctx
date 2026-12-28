@@ -59,6 +59,10 @@ Claude will call the `init` tool. It should report back something like:
 If it says the `ANTHROPIC_API_KEY` isn't set, you either forgot the `env` block
 in the config or the key is invalid. Fix and restart Claude Desktop.
 
+Two things worth settling early: connect teamctx only in assistants you trust
+with the project's context, and plan to scope each person to the least of the
+work they need (see [Bring someone in](#bring-someone-in-with-the-least-access-they-need)).
+
 ---
 
 ## Common workflows
@@ -122,6 +126,22 @@ which calls `config_set({key: "manager", value: "Priya"})`.
 
 Claude calls `snapshot_create`, then `snapshot_approve`. You now have a
 versioned checkpoint you can inspect later.
+
+### Bring someone in with the least access they need
+
+> Add Dana as an advisor, but only on the growth workstream.
+
+Claude calls `member_add` (or `member_scope` for someone already on the project)
+with just the workstreams that person needs. Scope everyone to the least their
+work requires — outside advisors and contractors especially. A member's
+assistant can only read the parts you scoped them to, so a scope is the ceiling
+on what a stray or malicious instruction could ever pull out of the project.
+
+For the same reason, connect teamctx only in assistants you trust. An assistant
+that also holds an email, browser or chat connector can be steered by a message
+it reads there into reading this project and sending it somewhere — teamctx
+cannot see those other connectors, so the scope you set is the limit that still
+holds.
 
 ### Organise the work into parts
 
