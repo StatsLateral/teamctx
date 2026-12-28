@@ -15,6 +15,7 @@ import { assertManager, currentIdentity, ManagerGateError } from './review.core.
 import { isBrokenGate } from '../../src/manager-repair.js';
 import { compileTaskPrompt, serializeToMd } from '../../src/context.js';
 import { outputStates, latestRejection } from '../../src/outputs.js';
+import { renderWorkingContext, withWorkingContext, stripWorkingContext } from '../../src/working-context.js';
 import { commitContext, pushContext } from '../../src/git.js';
 import { resolveActor } from '../../src/actor.js';
 import { resolveDisplayName, resolveActiveWorkstream } from '../../src/prefs.js';
@@ -1083,9 +1084,21 @@ export async function compileTask({
 
   // What people have already produced on this task, so whoever carries on starts
   // from it and not from the bare title.
-  const outputs = summarise(withFeedback(withStates(saved, teamctxDir), task, reader, teamctxDir));
+  const stated = withStates(saved, teamctxDir);
+  const outputs = summarise(withFeedback(stated, task, reader, teamctxDir));
 
-  if (!force && !staleFlag && taskFileExists(task.id, teamctxDir) && task.compiledFromHash === currentHash) {
+  // The task's unapproved work, rendered deterministically and appended to the
+  // prompt beneath the approved context (#352). Its fingerprint is a hash of the
+  // rendered block, so attaching or saving anything new makes the prompt stale
+  // even though the approved context — and so `currentHash` — did not move.
+  // Manager feedback is left out of the block on purpose: it is private to the
+  // people it is for, and the prompt file is committed for everyone to read.
+  const workingBlock = renderWorkingContext(stated);
+  const workingHash = workingBlock ? createHash('sha1').update(workingBlock).digest('hex').slice(0, 16) : '';
+  const storedWorkingHash = task.workingFromHash || '';
+  const approvedUnchanged = !force && !staleFlag && taskFileExists(task.id, teamctxDir) && task.compiledFromHash === currentHash;
+
+  if (approvedUnchanged && storedWorkingHash === workingHash) {
     return {
       task,
       outputs,
@@ -1099,6 +1112,28 @@ export async function compileTask({
     };
   }
 
+  // Only the unapproved work changed: refresh that block in place, keeping the
+  // approved half the model already wrote, so no AI call is spent and the
+  // approved context does not churn for a change that never touched it.
+  if (approvedUnchanged) {
+    const refreshed = withWorkingContext(stripWorkingContext(readTaskFile(task.id, teamctxDir)), workingBlock);
+    writeTaskFile(task.id, refreshed, teamctxDir);
+    const updated = { ...task, compiledAt: new Date().toISOString(), workingFromHash: workingHash };
+    writeTask(updated, teamctxDir);
+    const me = await whoAmI({ config, teamctxDir, projectDir, actor });
+    const git = await commitAndPush(config, `task: compile ${task.id} by ${me} (working context)`, projectDir);
+    return {
+      task: updated,
+      outputs,
+      role: roleSlug || null,
+      markdown: refreshed,
+      promptPath: taskFilePath(task.id, teamctxDir),
+      alreadyCompiled: false,
+      changedSince: flag,
+      ...git,
+    };
+  }
+
   let role = null;
   if (roleSlug) {
     role = (config.roles || []).find(r => r.slug === roleSlug);
@@ -1106,16 +1141,19 @@ export async function compileTask({
   }
 
   const contributions = readContributions(teamctxDir);
-  // Every part above the task's own, so its prompt carries their rules too.
-  const markdown = await compileTaskPrompt({
+  // Every part above the task's own, so its prompt carries their rules too. The
+  // unapproved work is appended after, never passed into the compile, so a
+  // draft can never steer how the approved context is written (#347, #352).
+  const approved = await compileTaskPrompt({
     task, workstream, role, contributions, config,
     project: readProject(teamctxDir),
     chain: chainFor({ config, id: wsId, teamctxDir }),
     flagged: flaggedInProject(teamctxDir),
   });
+  const markdown = withWorkingContext(approved, workingBlock);
   writeTaskFile(task.id, markdown, teamctxDir);
 
-  const updated = { ...task, compiledAt: new Date().toISOString(), compiledFromHash: currentHash };
+  const updated = { ...task, compiledAt: new Date().toISOString(), compiledFromHash: currentHash, workingFromHash: workingHash };
   writeTask(updated, teamctxDir);
 
   const me = await whoAmI({ config, teamctxDir, projectDir, actor });
