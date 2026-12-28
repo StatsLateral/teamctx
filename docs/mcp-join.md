@@ -7,6 +7,10 @@ the one setting a project up, you want
 You need two things from the manager: the **connector URL**, and to have been
 added to the project. They get the URL by running `teamctx connect`.
 
+Before you connect, it is worth knowing what a connected assistant can read and
+write, and the one combination to be careful of: see
+[Using teamctx safely](mcp-safety.md).
+
 ## 1. Add the connector
 
 In Claude: **Settings → Connectors → Add custom connector**, paste the URL,
