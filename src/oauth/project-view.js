@@ -428,6 +428,9 @@ export async function readProjectView({ owner, repo, user }) {
         // Work submitted for a task: the outputs in full, which the manager is
         // asked about, rather than a line describing them.
         ...(q.forTask ? { forTask: q.forTask, submittedOutputs: withChecks(q.forTask, await attachSubmittedDiffs(q.forTask, q.submittedOutputs || [])) } : {}),
+        // A submission whose task was already marked done by hand: carry the flag
+        // through so the page flags it as expected rather than stale (#375).
+        ...(q.taskAlreadyDone ? { taskAlreadyDone: true } : {}),
         reachLines: q.reachLines || [],
         contradictions: Array.isArray(q.contradictions) ? q.contradictions : [],
         impact: impactOf(q.operations),

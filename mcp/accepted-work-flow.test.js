@@ -106,6 +106,29 @@ describe('the whole flow, through the assistant', () => {
     });
   });
 
+  it('warns that a task marked done still has a submission waiting, and flags it in the queue (#375)', async () => {
+    await flow(async ({ call, as }) => {
+      const post = (await call('task_add', { title: 'Draft the post', workstream: 'finance' })).task;
+      await as(PRIYA, () => call('task_output', { id: post.id, body: 'The post itself.', title: 'Draft 1' }));
+      await as(PRIYA, () => call('task_submit', { id: post.id, message: 'Ready for you' }));
+      await pause();
+
+      // The manager marks it done by hand while the submission is still waiting.
+      const done = await call('task_done', { id: post.id });
+      expect(done.task.status).toBe('done');
+      expect(done.reportBack).toMatch(/marked done/);
+      expect(done.reportBack).toMatch(/submitted work waiting for approval/);
+      expect(done.reportBack).toMatch(/Priya/);
+      expect(done.reportBack).toMatch(/does not approve or reject/);
+
+      // The submission is untouched, and the queue now reads it as expected.
+      const { pending } = await call('list_pending_reviews', {});
+      expect(pending).toHaveLength(1);
+      expect(pending[0].taskAlreadyDone).toBe(true);
+      expect(pending[0].taskAlreadyDoneNote).toMatch(/already marked done/);
+    });
+  });
+
   it('tells the person with work in progress about a task added or removed directly (#207)', async () => {
     await flow(async ({ call, as }) => {
       const publish = (await call('task_add', { title: 'Publish the post', workstream: 'finance' })).task;

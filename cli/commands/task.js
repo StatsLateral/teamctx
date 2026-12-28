@@ -5,7 +5,7 @@ import { currentIdentity } from '../identity.js';
 import {
   listTasksFiltered, getTask, addTask, setTaskStatus, assignTask, removeTask, saveFileOutput, saveFileOutputs,
   compileTask, TaskNotFoundError, UnknownTaskWorkstreamError, TaskWithoutWorkstreamError, UnknownRoleError,
-  slugify, uniqueTaskId,
+  slugify, uniqueTaskId, pendingSubmissionWarning,
 } from './task.core.js';
 import {
   FileOutputError, FILE_OUTPUT_WARNING, FILE_OUTPUT_EXTENSIONS, extensionOf,
@@ -125,6 +125,10 @@ export async function taskDoneCommand(idOrPrefix) {
     return;
   }
   reportGit(result, `✓ Task ${result.task.key || result.task.id} marked done`);
+  // Warn, don't block: the task is done, but a submission may still await a
+  // decision — say so and name it, so the open decision is not missed (#375).
+  const warning = pendingSubmissionWarning(result.task, result.pendingSubmissions);
+  if (warning) console.log(`\n⚠ ${warning}\n`);
 }
 
 export async function taskReopenCommand(idOrPrefix) {

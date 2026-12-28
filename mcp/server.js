@@ -44,7 +44,7 @@ import { assertJoinableContext } from '../src/context-gate.js';
 import { contributeCore } from '../cli/commands/contribute.core.js';
 import { buildBrief } from '../cli/commands/brief.core.js';
 import {
-  listTasksFiltered, getTask, prepareTaskChanges, saveOutput, saveLinkOutput, saveFileOutput, checkLinkOutputs, submitTask, addTask, setTaskStatus, assignTask, linkTask, removeTask, compileTask, assertNotAccepted,
+  listTasksFiltered, getTask, prepareTaskChanges, saveOutput, saveLinkOutput, saveFileOutput, checkLinkOutputs, submitTask, addTask, setTaskStatus, assignTask, linkTask, removeTask, compileTask, assertNotAccepted, pendingSubmissionWarning,
 } from '../cli/commands/task.core.js';
 import { listMembers, addMember, removeMember, setMemberWorkstreams, setMemberExternal } from '../cli/commands/member.core.js';
 import { getConfig, setConfig, repairManagerGate, setReviewPolicy } from '../cli/commands/config.core.js';
@@ -1966,12 +1966,16 @@ export function makeHandlers(projectRoot) {
         id: args.id, status: 'done', teamctxDir, projectDir: gitCwd,
       });
       const doneLink = await this.viewUrl({ task: r.task.id, ref: r.task.key });
+      // Warn, don't block: a task can be marked done while its submitted work
+      // still waits for the manager's decision (#375).
+      const pendingWarning = pendingSubmissionWarning(r.task, r.pendingSubmissions);
+      const doneLine = r.unchanged
+        ? `Task ${r.task.key || r.task.id} was already done.`
+        : `Task ${r.task.key || r.task.id} marked done.`;
       return textResult({
         ...r,
         ...doneLink,
-        reportBack: withLink(r.unchanged
-          ? `Task ${r.task.key || r.task.id} was already done.`
-          : `Task ${r.task.key || r.task.id} marked done.`, doneLink),
+        reportBack: withLink(pendingWarning ? `${doneLine} ${pendingWarning}` : doneLine, doneLink),
       });
     },
 
