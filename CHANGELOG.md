@@ -8,6 +8,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Send a teamctx feature request from inside your AI client.** A new
+  `send_feedback` MCP tool turns an idea ("I wish teamctx could…") into a
+  prefilled GitHub feature-request link — title and problem filled in — that the
+  user reviews, edits and submits. teamctx files nothing itself: no GitHub token
+  or App permission is involved, nothing is held server-side, and nothing is
+  posted until the user presses Submit, so it works in every MCP client. The tool
+  description tells the assistant to keep team and project content out of the
+  request, since the issue is public, and the title and body are clipped and
+  URL-encoded so the link always holds (#378).
+
+### Changed
+- **Write tools now ask only for what the action needs.** Audited the input
+  fields of every write tool (`contribute`, `task_output`, `task_submit`,
+  `request_upload`, `submit_contribution`, the `member_*` tools) and recorded why
+  each one exists. The free-text fields (`contribute.text`, `task_output.body`)
+  and tool descriptions now tell the assistant to send only what the project or
+  task needs — not the whole conversation, and no unrelated personal or sensitive
+  detail. The `author` override points the caller to leave it out (teamctx
+  records the signed-in caller), and `task_output.prompt` asks for a short line,
+  not the conversation. No fields were dropped — each is the minimum its action
+  needs (#348).
+
+### Changed
+- **Limit what a stolen read exposes: role-scoped reads, pinned.** A read now
+  returns only the workstreams the caller's authenticated identity is scoped to
+  — already enforced server-side, now covered by a per-role test for every kind
+  of caller (manager, project-wide member, scoped member, external member,
+  agent), so the boundary cannot regress. Recorded decision: `external` stays an
+  advisory label, not a read gate — `member_scope` is the one mechanism, and the
+  manager guide now tells managers to scope everyone (outside advisors
+  especially) to the least of the work they need, and to connect teamctx only in
+  assistants they trust (#350).
+
+- **Warn before closing a task that has submitted work waiting for a decision.**
+  Marking a task done does not touch the approval queue, by design — a submission
+  is its own item, and only approving it closes and locks the task — but nothing
+  said so, and a manager who marked a task done by hand could then see it still
+  sitting on their approval queue and take it for a bug. Now marking a task done,
+  through the `task_done` MCP tool or `teamctx task done`, warns when the task
+  still has a submission waiting, names it and who sent it, and says that marking
+  done neither approves nor rejects it. It is a warning, not a block. And a queued
+  submission whose task is already marked done is flagged as such — in
+  `list_pending_reviews` and on the project page — so it reads as expected rather
+  than as a stale leftover (#375).
+
+- **A plain-language safety page, and a warning at the connect step.** A new
+  `docs/mcp-safety.md` explains, for people connecting a team, what an assistant
+  with teamctx can read and write, what prompt injection is (with a teamctx
+  example), why connecting teamctx next to an email or browsing tool is the
+  risky combination, how teamctx limits the damage (writes wait for the
+  manager's approval; reads are scoped), and what to do — review every write,
+  keep secrets out, connect only the official server, sign out on shared
+  computers. It is linked from the README, the join and manager guides, and
+  `SECURITY.md`, and the connect screen now shows a one-line warning with a link
+  before anyone signs in. Credits the MCP specification's security guidance and
+  OpenAI's "Risks and safety" page without copying them (#349).
+
 - **Ask people what they should be called, so nothing shows an email as a name.**
   A first hosted sign-in now stops once to ask "what should we call you?", and
   the answer becomes the name on that person's tasks, contributions, history and

@@ -130,6 +130,10 @@ export async function listPendingReviews({ teamctxDir } = {}) {
     return trees.get(treeId);
   };
   const accepted = new Set(Object.values(readApprovals(teamctxDir) || {}).map(a => a?.forTask).filter(Boolean));
+  // Tasks already marked done by hand (#375). A submission for one still waits
+  // for a decision — marking done did not touch the queue — so the item is
+  // flagged, to read as expected rather than as a stale leftover.
+  const doneTasks = new Set(tasks.filter(t => t.status === 'done').map(t => t.id));
   return listQueue(teamctxDir).map(item => {
     let out = item;
     if (item.forTask && Array.isArray(item.outputs)) {
@@ -153,7 +157,17 @@ export async function listPendingReviews({ teamctxDir } = {}) {
       : item.operations;
     const treeId = resolveTarget(item.workstream);
     const reach = reachOf({ operations, treeId, config, tasks, hasWork, exclude: item.forTask || null, records: recordsOf(treeId) });
-    return { ...out, reach, reachLines: reachLines(reach) };
+    return {
+      ...out,
+      ...(item.forTask && doneTasks.has(item.forTask)
+        ? {
+          taskAlreadyDone: true,
+          taskAlreadyDoneNote: 'This task was already marked done by hand, so its submission still waiting here is expected, not stale: marking a task done does not decide its submission. Approving records the acceptance; rejecting sends the work back to the author.',
+        }
+        : {}),
+      reach,
+      reachLines: reachLines(reach),
+    };
   });
 }
 

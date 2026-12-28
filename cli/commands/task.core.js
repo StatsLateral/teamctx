@@ -204,6 +204,45 @@ export function listTasksFiltered({
 const acceptancesOf = (task, teamctxDir) => Object.values(readApprovals(teamctxDir) || {}).filter(a => a?.forTask === task.id);
 
 /**
+ * Submissions for this task that are still waiting for the manager's decision
+ * (#375). A submission is a queue item carrying the task's id; approving or
+ * rejecting it deletes the item, so anything still in the queue is undecided.
+ * Marking a task done does not touch the queue, so this is how a caller warns
+ * that a decision is still open. Read-only, and never throws: a warning that
+ * could not be built is simply absent.
+ */
+export function pendingSubmissionsForTask(taskId, teamctxDir) {
+  try {
+    return listQueue(teamctxDir)
+      .filter(q => q && q.forTask === taskId)
+      .map(q => ({
+        id: q.id,
+        number: q.number || null,
+        author: q.author || null,
+        at: q.createdAt || null,
+        outputs: Array.isArray(q.outputs) ? q.outputs : [],
+      }));
+  } catch { return []; }
+}
+
+/**
+ * The one-line warning shown when a task is marked done while a submission is
+ * still waiting (#375), naming the item and who sent it. `null` when there is
+ * nothing waiting, so a caller can `warning && print(warning)`.
+ */
+export function pendingSubmissionWarning(task, pending) {
+  if (!pending || !pending.length) return null;
+  const label = task.key || task.id;
+  if (pending.length === 1) {
+    const who = pending[0].author ? `, submitted by ${pending[0].author}` : '';
+    return `Task ${label} has submitted work waiting for approval${who}. `
+      + 'Marking it done does not approve or reject it — a decision is still open.';
+  }
+  return `Task ${label} has ${pending.length} submissions waiting for approval. `
+    + 'Marking it done does not approve or reject them — a decision is still open on each.';
+}
+
+/**
  * A task whose submitted work a manager accepted is closed: nobody works on it
  * any more, and it cannot be reopened. Anything further is a follow-on task. A
  * manager can still take it out of the plan, with a reason (#202).
@@ -884,11 +923,17 @@ export async function setTaskStatus({
   const updated = withStatus(task, status, by);
   writeTask(updated, teamctxDir);
 
+  // Marking done does not touch the approval queue, by design: a submission is
+  // its own item and only approving it closes and locks the task. So a task can
+  // be marked done while its work still waits for a decision — warn, don't
+  // block, and name the item so the manager knows a decision is still open (#375).
+  const pendingSubmissions = status === 'done' ? pendingSubmissionsForTask(task.id, teamctxDir) : [];
+
   const verb = status === 'done' ? 'done'
     : status === 'archived' ? 'archive'
       : wasArchived ? 'unarchive' : 'reopen';
   const git = await commitAndPush(config, `task: ${verb} ${task.id} by ${me}`, projectDir);
-  return { task: updated, unchanged: false, ...git };
+  return { task: updated, unchanged: false, ...(pendingSubmissions.length ? { pendingSubmissions } : {}), ...git };
 }
 
 export async function assignTask({ id, owner, teamctxDir, projectDir } = {}) {

@@ -267,9 +267,10 @@ describe('asking an assistant about a task that has working outputs', () => {
 });
 
 describe('work submitted for a task', () => {
-  const submitted = () => waiting({
+  const submitted = (over = {}) => waiting({
     number: '1.4', summary: 'Submitted: Draft 2', operations: [], forTask: 't-post',
     submittedOutputs: [{ id: 'o1', title: 'Draft 2', body: 'The whole post.\n\nSecond paragraph.', notes: 'Trim it', prompt: 'Write a short post' }],
+    ...over,
   });
 
   it('carries the outputs in full for the drawer, not only a label', () => {
@@ -309,6 +310,19 @@ describe('work submitted for a task', () => {
     const html = render(view({ pending: [submitted()] }));
     const attr = html.match(/data-changes="([^"]*)"/)[1].replace(/&quot;/g, '"');
     expect(JSON.parse(attr)).toEqual(['Accepting it marks the task done and closes it, and records the acceptance in the context. Feedback instead leaves the task open.']);
+  });
+
+  it('shows a chip and the right wording when the submission\'s task was already marked done by hand (#375)', () => {
+    const html = render(view({ pending: [submitted({ taskAlreadyDone: true })] }));
+    expect(html).toContain('task already marked done');
+    const changes = JSON.parse(html.match(/data-changes="([^"]*)"/)[1].replace(/&quot;/g, '"'));
+    expect(changes[0]).toMatch(/already marked done by hand/);
+    expect(changes[0]).toMatch(/expected, not stale/);
+    expect(changes[0]).toMatch(/stays done either way/);
+  });
+
+  it('shows no such chip while the task is still open', () => {
+    expect(render(view({ pending: [submitted()] }))).not.toContain('task already marked done');
   });
 
   it('offers Accept and Feedback, not Approve and Reject, and says feedback leaves the task open', () => {

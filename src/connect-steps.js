@@ -42,6 +42,17 @@ export const CHATBOTS = [
 
 export const MENU_NOTE = 'Menu names change now and then. If you do not see one, look for Connectors or Apps in Settings.';
 
+/**
+ * Where the safety page lives, and the one line that points at it from the
+ * connect step. Shown to a manager and a member alike, before they connect: the
+ * risk worth knowing is the same for both, and the moment to learn it is before
+ * anyone is invited in. Links to the canonical repo, the way ISSUES_URL does.
+ */
+export const SAFETY_URL = 'https://github.com/StatsLateral/teamctx/blob/main/docs/mcp-safety.md';
+export const SAFETY_NOTE = 'Before you connect: an assistant with teamctx can read and write to this project. '
+  + 'Review what you approve, keep secrets out, and connect only in assistants you trust — '
+  + 'the risk is sharpest next to email or browsing tools.';
+
 /** The address, or where to find it when this page was not given one. */
 export const addressOr = (address) => address || 'the connector address shown under Settings on the project page';
 
