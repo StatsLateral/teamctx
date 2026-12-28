@@ -13,7 +13,11 @@ const kvStore = new Map();
 vi.mock('./oauth/kv.js', () => ({
   kvGet: vi.fn(async (k) => (kvStore.has(k) ? kvStore.get(k) : null)),
   kvSet: vi.fn(async (k, v) => { kvStore.set(k, v); }),
-  keys: { prefs: (actorKey, owner, repo) => `teamctx:prefs:${actorKey}:${owner}/${repo}` },
+  keys: {
+    prefs: (actorKey, owner, repo) => `teamctx:prefs:${actorKey}:${owner}/${repo}`,
+    personName: email => `teamctx:person:name:${String(email).toLowerCase()}`,
+    personNameById: id => `teamctx:person:name:id:${id}`,
+  },
 }));
 
 import { readPrefs, writePrefs, resolveActiveWorkstream, resolveDisplayName, resolveIdentity } from './prefs.js';
@@ -222,5 +226,52 @@ describe('name provenance and clearing', () => {
   it('resolveDisplayName still returns just the name', async () => {
     await writePrefs(GH, { name: 'satya' }, teamctxDir);
     expect(await resolveDisplayName({ actor: GH, config: {}, teamctxDir })).toBe('satya');
+  });
+});
+
+describe('person-level chosen name (hosted sign-up answer)', () => {
+  const GH = { key: 'github:42', name: 'satya1', source: 'github', email: 'satya@example.com' };
+  const GOOG = { key: 'git:priya@example.com', name: 'a teammate', source: 'google', email: 'priya@example.com' };
+
+  beforeEach(() => getCurrentSession.mockReturnValue({ owner: 'acme', repo: 'monorepo' }));
+
+  it('fills the gap when the roster named nobody', async () => {
+    kvStore.set('teamctx:person:name:id:42', { name: 'Satyagya' });
+    expect(await resolveIdentity({ actor: GH, config: {}, teamctxDir }))
+      .toEqual({ name: 'Satyagya', source: 'chosen' });
+  });
+
+  it('is found by address for a Google sign-in whose derived name is neutral', async () => {
+    kvStore.set('teamctx:person:name:priya@example.com', { name: 'Priya' });
+    expect(await resolveIdentity({ actor: GOOG, config: {}, teamctxDir }))
+      .toEqual({ name: 'Priya', source: 'chosen' });
+  });
+
+  it('never overrides a name the manager gave on the roster', async () => {
+    kvStore.set('teamctx:person:name:id:42', { name: 'Satyagya' });
+    const config = { members: [{ key: 'github:42', name: 'Lead Dev' }] };
+    expect(await resolveIdentity({ actor: GH, config, teamctxDir }))
+      .toEqual({ name: 'Lead Dev', source: 'roster' });
+  });
+
+  it('never overrides the roster name for a Google member either', async () => {
+    kvStore.set('teamctx:person:name:priya@example.com', { name: 'Priya' });
+    const config = { members: [{ key: 'git:priya@example.com', name: 'Lead Designer' }] };
+    expect(await resolveIdentity({ actor: GOOG, config, teamctxDir }))
+      .toEqual({ name: 'Lead Designer', source: 'roster' });
+  });
+
+  it('yields to a per-project override set with `config name`', async () => {
+    kvStore.set('teamctx:person:name:id:42', { name: 'Satyagya' });
+    await writePrefs(GH, { name: 'satya-on-this-repo' }, teamctxDir);
+    expect(await resolveIdentity({ actor: GH, config: {}, teamctxDir }))
+      .toEqual({ name: 'satya-on-this-repo', source: 'override' });
+  });
+
+  it('is ignored outside a hosted session (a CLI clone uses its prefs file)', async () => {
+    getCurrentSession.mockReturnValue(null);
+    kvStore.set('teamctx:person:name:id:42', { name: 'Satyagya' });
+    expect(await resolveIdentity({ actor: GH, config: {}, teamctxDir }))
+      .toEqual({ name: 'satya1', source: 'github' });
   });
 });

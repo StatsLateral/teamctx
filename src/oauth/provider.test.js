@@ -51,7 +51,7 @@ function cookieValue(setCookie, name) {
  * first time, so by default this approves to reach the code; `approve: false`
  * cancels, and a flow whose client is already approved skips the page.
  */
-async function runAuthFlow(provider, { fetchMock, params = {}, bind, approve = true } = {}) {
+async function runAuthFlow(provider, { fetchMock, params = {}, bind, approve = true, name } = {}) {
   const res = fakeRes();
   await provider.authorize(CLIENT, {
     redirectUri: CLIENT.redirect_uris[0],
@@ -66,17 +66,25 @@ async function runAuthFlow(provider, { fetchMock, params = {}, bind, approve = t
   // overrides it to simulate another browser.
   const carried = bind === undefined ? cookieValue(res.headers['set-cookie'], 'teamctx_bind') : bind;
   if (fetchMock) vi.stubGlobal('fetch', fetchMock);
-  const back = await provider.handleGithubCallback({ code: 'gh-code', state, bind: carried });
+  let back = await provider.handleGithubCallback({ code: 'gh-code', state, bind: carried });
 
-  const url = new URL(back);
+  let url = new URL(back);
+  // A first sign-in now stops to ask for a name before consent. Carry the
+  // existing flows through it, skipping unless the test passed a name.
+  let nameUrl = null;
+  if (url.pathname === '/oauth/name') {
+    nameUrl = back;
+    back = await provider.submitName(url.searchParams.get('n'), { name: name ?? '', bind: carried });
+    url = new URL(back);
+  }
   if (url.pathname === '/oauth/consent') {
     const c = url.searchParams.get('c');
     const final = approve
       ? await provider.approveConsent(c, carried)
       : await provider.denyConsent(c);
-    return { redirectedTo: res.redirectedTo, consentUrl: back, back: final, code: new URL(final).searchParams.get('code') };
+    return { redirectedTo: res.redirectedTo, nameUrl, consentUrl: back, back: final, code: new URL(final).searchParams.get('code') };
   }
-  return { redirectedTo: res.redirectedTo, back, code: url.searchParams.get('code') };
+  return { redirectedTo: res.redirectedTo, nameUrl, back, code: url.searchParams.get('code') };
 }
 
 /** Happy-path GitHub: token exchange then profile lookup. */
@@ -548,6 +556,54 @@ describe('signing in through Google does not claim a project', () => {
   });
 });
 
+describe('asking a first-time person what to call them', () => {
+  it('stops at the name step before consent, and saves what they enter', async () => {
+    const provider = makeProvider();
+    const res = fakeRes();
+    await provider.authorize(CLIENT, { redirectUri: CLIENT.redirect_uris[0], codeChallenge: 'c', state: 's' }, res);
+    const state = new URL(res.redirectedTo).searchParams.get('state');
+    const bind = cookieValue(res.headers['set-cookie'], 'teamctx_bind');
+    vi.stubGlobal('fetch', githubHappyPath({ email: 'satya@example.com' }));
+    const back = await provider.handleGithubCallback({ code: 'gh-code', state, bind });
+    expect(back).toMatch(/\/oauth\/name\?n=/);
+
+    const onward = await provider.submitName(new URL(back).searchParams.get('n'), { name: '  Satyagya  ', bind });
+    expect(onward).toMatch(/\/oauth\/consent\?c=/);
+    // Stored at the person level, trimmed, under the address.
+    expect((await kvGet(keys.personName('satya@example.com'))).name).toBe('Satyagya');
+  });
+
+  it('does not ask again once a name is chosen', async () => {
+    const provider = makeProvider();
+    const first = await runAuthFlow(provider, { fetchMock: githubHappyPath({ email: 'satya@example.com' }), name: 'Satyagya' });
+    expect(first.nameUrl).toBeTruthy();
+    const second = await runAuthFlow(provider, { fetchMock: githubHappyPath({ email: 'satya@example.com' }) });
+    expect(second.nameUrl).toBeNull();
+    expect(second.code).toBeTruthy();
+  });
+
+  it('a skip is remembered, so it is not re-asked at the next sign-in', async () => {
+    const provider = makeProvider();
+    const first = await runAuthFlow(provider, { fetchMock: githubHappyPath({ email: 'satya@example.com' }) });
+    expect(first.nameUrl).toBeTruthy();
+    expect(first.code).toBeTruthy();
+    const second = await runAuthFlow(provider, { fetchMock: githubHappyPath({ email: 'satya@example.com' }) });
+    expect(second.nameUrl).toBeNull();
+  });
+
+  it('requires the name step to come from the browser that signed in', async () => {
+    const provider = makeProvider();
+    const res = fakeRes();
+    await provider.authorize(CLIENT, { redirectUri: CLIENT.redirect_uris[0], codeChallenge: 'c', state: 's' }, res);
+    const state = new URL(res.redirectedTo).searchParams.get('state');
+    const bind = cookieValue(res.headers['set-cookie'], 'teamctx_bind');
+    vi.stubGlobal('fetch', githubHappyPath({ email: 'satya@example.com' }));
+    const back = await provider.handleGithubCallback({ code: 'gh-code', state, bind });
+    const n = new URL(back).searchParams.get('n');
+    await expect(provider.submitName(n, { name: 'X', bind: 'another-browser' })).rejects.toThrow(/browser/);
+  });
+});
+
 describe('consent before a client is first let in', () => {
   it('shows the consent page and issues no code until the user approves', async () => {
     const provider = makeProvider();
@@ -581,7 +637,9 @@ describe('consent before a client is first let in', () => {
     const bind = cookieValue(res.headers['set-cookie'], 'teamctx_bind');
     vi.stubGlobal('fetch', githubHappyPath());
     const back = await provider.handleGithubCallback({ code: 'gh-code', state, bind });
-    const c = new URL(back).searchParams.get('c');
+    // Skip past the name step this first sign-in now stops on, to reach consent.
+    const onward = await provider.submitName(new URL(back).searchParams.get('n'), { name: '', bind });
+    const c = new URL(onward).searchParams.get('c');
     await expect(provider.approveConsent(c, 'another-browser')).rejects.toThrow(/browser/);
   });
 
@@ -731,7 +789,8 @@ describe('a Google sign-in is checked against the project before a code is issue
       if (String(url).includes('oauth2.googleapis.com/token')) return { ok: true, json: async () => ({ access_token: 'g' }) };
       return { ok: true, json: async () => ({ email: 'Priya@Example.com', email_verified: true, name: 'Priya' }) };
     }));
-    return provider.handleGoogleCallback({ code: 'code', state, bind });
+    const back = await provider.handleGoogleCallback({ code: 'code', state, bind });
+    return { provider, bind, back };
   }
 
   it('shows the refusal reason instead of handing the assistant a code that will be refused', async () => {
@@ -743,9 +802,12 @@ describe('a Google sign-in is checked against the project before a code is issue
     }));
   });
 
-  it('carries on to consent when the check passes', async () => {
-    const back = await signIn(vi.fn(async () => {}));
-    expect(back).toMatch(/\/oauth\/consent\?c=/);
+  it('carries on to the name step, then consent, when the check passes', async () => {
+    const { provider, bind, back } = await signIn(vi.fn(async () => {}));
+    // A first sign-in stops to ask for a name before consent; skip past it.
+    expect(back).toMatch(/\/oauth\/name\?n=/);
+    const onward = await provider.submitName(new URL(back).searchParams.get('n'), { name: '', bind });
+    expect(onward).toMatch(/\/oauth\/consent\?c=/);
   });
 });
 

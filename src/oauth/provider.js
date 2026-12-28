@@ -5,6 +5,7 @@ import { kvGet, kvSet, kvTake, kvDelete, keys, TTL } from './kv.js';
 import { googleUserFromCode, googleAuthorizeUrl } from './google.js';
 import { primaryEmail } from './github-identity.js';
 import { linkGithubIdentity } from './ai-keys.js';
+import { needsNameAsk, setPersonName, markNameAsked } from '../person-name.js';
 
 /**
  * teamctx's OAuth 2.1 authorization server.
@@ -311,6 +312,7 @@ export class TeamctxOAuthProvider {
       pending, codeRecord,
       subject: `google:${String(googleUser.email).toLowerCase()}`,
       label: googleUser.email,
+      person: { email: googleUser.email },
     });
   }
 
@@ -321,32 +323,84 @@ export class TeamctxOAuthProvider {
    * identity is unknown at /authorize, which is why consent comes here and not
    * there.
    */
-  async #finishIdentity({ pending, codeRecord, subject, label }) {
-    const redirectOrigin = redirectTarget(pending.redirectUri);
-    const back = new URL(pending.redirectUri);
-    if (pending.clientState) back.searchParams.set('state', pending.clientState);
+  async #finishIdentity({ pending, codeRecord, subject, label, person }) {
+    const ctx = {
+      codeRecord,
+      clientId: pending.clientId,
+      redirectUri: pending.redirectUri,
+      clientState: pending.clientState ?? null,
+      redirectOrigin: redirectTarget(pending.redirectUri),
+      subject,
+      identity: label || subject,
+      // Carried so a later step can be required to come from the same browser.
+      bindHash: pending.bindHash ?? null,
+    };
 
-    const approved = await kvGet(keys.consentApproval(sha256hex(subject), pending.clientId, redirectOrigin));
+    // Ask a first-time person what they should be called before issuing any
+    // code, so their name is their own from the very first action rather than
+    // derived from an address. This runs ahead of consent on purpose: consent
+    // is skipped for a client this person already approved, so asking there
+    // would miss anyone connecting from a second assistant.
+    if (person && (person.email || person.githubId) && await needsNameAsk(person)) {
+      const nToken = newToken(24);
+      await kvSet(keys.namePending(nToken), { ...ctx, person }, { ttlSeconds: TTL.pending });
+      return `${this.baseUrl}/oauth/name?n=${encodeURIComponent(nToken)}`;
+    }
+
+    return this.#consentOrCode(ctx);
+  }
+
+  /** The tail every sign-in ends on: skip to a code if already approved, else consent. */
+  async #consentOrCode(ctx) {
+    const back = new URL(ctx.redirectUri);
+    if (ctx.clientState) back.searchParams.set('state', ctx.clientState);
+
+    const approved = await kvGet(keys.consentApproval(sha256hex(ctx.subject), ctx.clientId, ctx.redirectOrigin));
     if (approved) {
       const ourCode = newToken(24);
-      await kvSet(keys.code(ourCode), codeRecord, { ttlSeconds: TTL.code });
+      await kvSet(keys.code(ourCode), ctx.codeRecord, { ttlSeconds: TTL.code });
       back.searchParams.set('code', ourCode);
       return back.toString();
     }
 
     const cToken = newToken(24);
     await kvSet(keys.consentPending(cToken), {
-      codeRecord,
-      clientId: pending.clientId,
-      redirectUri: pending.redirectUri,
-      clientState: pending.clientState ?? null,
-      redirectOrigin,
-      subject,
-      identity: label || subject,
-      // Carried so Approve can be required to come from the same browser.
-      bindHash: pending.bindHash ?? null,
+      codeRecord: ctx.codeRecord,
+      clientId: ctx.clientId,
+      redirectUri: ctx.redirectUri,
+      clientState: ctx.clientState ?? null,
+      redirectOrigin: ctx.redirectOrigin,
+      subject: ctx.subject,
+      identity: ctx.identity,
+      bindHash: ctx.bindHash ?? null,
     }, { ttlSeconds: TTL.pending });
     return `${this.baseUrl}/oauth/consent?c=${encodeURIComponent(cToken)}`;
+  }
+
+  /** The stashed name request, for rendering the "what should we call you?" page. */
+  async getNamePending(nToken) {
+    return kvGet(keys.namePending(nToken));
+  }
+
+  /**
+   * Record the chosen name (or skip past it with a blank name), then carry on to
+   * consent or a code. Requires the same browser that started the sign-in.
+   */
+  async submitName(nToken, { name, bind } = {}) {
+    const rec = await kvTake(keys.namePending(nToken));
+    if (!rec) throw new OAuthCallbackError('invalid_state', 'This sign-in step expired. Start the connection again.');
+    if (rec.bindHash && (!bind || sha256hex(bind) !== rec.bindHash)) {
+      throw new OAuthCallbackError('browser_mismatch', 'Finish in the browser you started the connection in.');
+    }
+    const clean = typeof name === 'string' ? name.trim() : '';
+    // A blank name is a deliberate skip: store no name, so it stays the derived
+    // one (never a full address) until they set it from settings — but remember
+    // they were asked, so a skip is not re-prompted at every sign-in.
+    try {
+      if (clean) await setPersonName({ ...rec.person, name: clean });
+      else await markNameAsked(rec.person);
+    } catch { /* best effort — never block the sign-in */ }
+    return this.#consentOrCode(rec);
   }
 
   /** The stashed consent request, for rendering the page. */
@@ -438,6 +492,7 @@ export class TeamctxOAuthProvider {
       pending, codeRecord,
       subject: `github:${githubUser.id}`,
       label: githubUser.login || githubUser.email || `github:${githubUser.id}`,
+      person: { email: githubUser.email || null, githubId: githubUser.id },
     });
   }
 

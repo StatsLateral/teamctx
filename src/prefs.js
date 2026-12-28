@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, appendFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { getCurrentSession } from './session-context.js';
+import { getPersonName } from './person-name.js';
 import { getTeamctxDir } from './storage.js';
 import { kvGet, kvSet, keys } from './oauth/kv.js';
 import { isProjectLevel } from './project-level.js';
@@ -30,6 +31,12 @@ import { rosterEntry } from './member-scope.js';
  */
 
 const PREFS_FILE = 'prefs.json';
+
+/** The numeric id behind a `github:<id>` actor key, or null for any other key. */
+function githubIdOf(actor) {
+  const m = /^github:(.+)$/.exec(actor?.key || '');
+  return m ? m[1] : null;
+}
 
 /**
  * CLI callers usually omit `teamctxDir` and let the storage layer find it, so
@@ -143,14 +150,26 @@ export async function resolveActiveWorkstream({ actor, config, teamctxDir } = {}
 export async function resolveIdentity({ actor, config, teamctxDir } = {}) {
   const prefs = await readPrefs(actor, teamctxDir);
   if (prefs.name) return { name: prefs.name, source: 'override' };
-  // A GitHub sign-in that the roster names is called what the manager called
-  // them, not their GitHub login. A Google sign-in already is — its identity is
-  // the roster entry — and a member named one way through Google and another
-  // through GitHub was two people: tasks assigned to "Ashutosh" never reached
-  // "satyagya1", and an assistant filled the gap by guessing from the project.
-  if (actor?.source === 'github') {
+  // The name the manager gave a signed-in member on the roster wins over
+  // anything they derived or chose for themselves. A GitHub sign-in would
+  // otherwise show their login; a Google sign-in, their Google profile name.
+  // Consult the roster for either — before the person's own chosen name below —
+  // so a manager's roster name is never beaten by the name a Google member set
+  // for themselves. (A member named one way through Google and another through
+  // GitHub was two people: tasks assigned to "Ashutosh" never reached
+  // "satyagya1".) A local clone (source 'git') is left out on purpose: one
+  // clone is one person, and their own git-config name is theirs to keep.
+  if (actor?.source === 'github' || actor?.source === 'google') {
     const member = rosterEntry(config, actor);
     if (member?.name) return { name: member.name, source: 'roster' };
+  }
+  // The person's own answer to "what should we call you?", asked once at hosted
+  // sign-up and kept at the person level so it follows them across projects. It
+  // fills the gap only where the roster named nobody. Consulted in hosted mode
+  // alone — a CLI clone's prefs file above already is its one person's name.
+  if (getCurrentSession()) {
+    const chosen = await getPersonName({ email: actor?.email, githubId: githubIdOf(actor) });
+    if (chosen) return { name: chosen, source: 'chosen' };
   }
   if (actor?.name) return { name: actor.name, source: actor.source };
   if (config?.me) return { name: config.me, source: 'config' };

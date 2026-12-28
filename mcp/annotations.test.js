@@ -24,8 +24,8 @@ const KNOWN_WRITERS = [
   'workstream_add', 'workstream_use', 'review_approve', 'review_reject',
   'snapshot_create', 'snapshot_approve', 'snapshot_reject', 'manager_add',
   'manager_remove', 'manager_transfer', 'repair_manager_gate', 'set_review_policy',
-  'config_set', 'member_add', 'member_scope', 'member_external', 'member_rm',
-  'task_rm',
+  'config_set', 'set_my_name', 'member_add', 'member_scope', 'member_external',
+  'member_rm', 'task_rm',
 ];
 
 const byName = name => all.find(t => t.name === name);

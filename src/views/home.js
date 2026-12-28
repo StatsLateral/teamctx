@@ -1,8 +1,12 @@
 import { esc, navBar, shell } from './theme.js';
 
 /** Somewhere for a first-time visitor to land. */
-export const homePage = ({ user, projects = [] }) => shell('teamctx', `
+export const homePage = ({ user, projects = [], needsName = false }) => shell('teamctx', `
 ${navBar({ user, current: '/' })}
+${needsName ? `<div class="ok" style="display:flex;justify-content:space-between;align-items:center;gap:1rem">
+  <span>You're shown as <strong>${esc(user.login || user.email || 'a derived name')}</strong> on your work. Set a name?</span>
+  <a class="btn" href="/me">Set your name</a>
+</div>` : ''}
 <h1>teamctx</h1>
 <p>The <strong>decisions</strong>, <strong>assumptions</strong>, <strong>rules</strong>
 and <strong>exceptions</strong> your team's AIs must follow — approved by you,

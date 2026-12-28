@@ -24,6 +24,7 @@ import {
   adoptGithubRecords, linkGithubIdentity, projectsKnownFor, recordConnectedProject,
 } from '../src/oauth/ai-keys.js';
 import { primaryEmail } from '../src/oauth/github-identity.js';
+import { getPersonName, setPersonName, clearPersonName } from '../src/person-name.js';
 import { lendDecision } from '../src/oauth/lend-decision.js';
 import { GithubSession, listUserOrgs, createRepo, slugifyProjectName, suggestAvailableName, listPushableRepos, repoExistence } from '../src/adapters/github.js';
 import { runWithSession } from '../src/session-context.js';
@@ -50,6 +51,8 @@ import { recordHistoryPage } from '../src/views/record-history-page.js';
 import { RecordNotFoundError } from '../cli/commands/records.core.js';
 import { choosePage, signInPage, lendsNothing } from '../src/views/connect.js';
 import { consentPage } from '../src/views/consent.js';
+import { namePage } from '../src/views/name.js';
+import { profilePage } from '../src/views/profile.js';
 import { homePage } from '../src/views/home.js';
 import { newProjectPage, newProjectSuccessPage, newProjectRetryPage } from '../src/views/new-project.js';
 import { errorPage } from '../src/views/error.js';
@@ -146,7 +149,10 @@ app.get('/', async (req, res) => {
         ...(await projectsKnownFor(user.email)),
       ])].sort()
     : [];
-  res.send(homePage({ user, projects }));
+  // A gentle nudge for someone who signed in before we asked (or skipped): set a
+  // name, so nothing shows a derived one. Only when signed in and none is set.
+  const needsName = user ? !(await getPersonName({ email: user.email, githubId: user.id })) : false;
+  res.send(homePage({ user, projects, needsName }));
 });
 
 // ---- Health / config check -------------------------------------------
@@ -466,6 +472,31 @@ app.post('/oauth/consent', async (req, res) => {
     return res.redirect(303, redirectTo);
   } catch (e) {
     const msg = e instanceof OAuthCallbackError ? e.message : 'Could not complete the approval.';
+    return res.status(400).send(errorPage(msg));
+  }
+});
+
+// Asked once, right after a first sign-in, before consent and before any code:
+// "what should we call you?". Skippable. See src/person-name.js.
+app.get('/oauth/name', async (req, res) => {
+  const n = String(req.query.n || '');
+  const rec = provider && n ? await provider.getNamePending(n) : null;
+  if (!rec) return res.status(400).send(errorPage('This sign-in step expired. Start the connection again from your assistant.'));
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(namePage({ identity: rec.identity || rec.subject, nToken: n }));
+});
+
+app.post('/oauth/name', async (req, res) => {
+  const n = String(req.body?.n || '');
+  if (!provider || !n) return res.status(400).send(errorPage('Missing sign-in token.'));
+  // A blank name (whether they pressed Skip or left it empty) carries on with no
+  // name stored; the step is consumed either way.
+  const name = String(req.body?.decision) === 'skip' ? '' : String(req.body?.name || '');
+  try {
+    const redirectTo = await provider.submitName(n, { name, bind: readBindCookie(req) });
+    return res.redirect(303, redirectTo);
+  } catch (e) {
+    const msg = e instanceof OAuthCallbackError ? e.message : 'Could not finish the sign-in.';
     return res.status(400).send(errorPage(msg));
   }
 });
@@ -801,6 +832,30 @@ app.post('/settings/disconnect', async (req, res) => {
   const token = connection?.refreshToken || connection?.accessToken || null;
   if (prov === 'gdrive' && token) await revokeConnectToken({ token });
   res.redirect(303, `/settings?disconnected=${encodeURIComponent(prov)}`);
+});
+
+/**
+ * Your profile: just the name you are shown by. A small page of its own, off the
+ * nav, rather than buried in the busy settings page. This is the same answer the
+ * sign-up step takes, reachable again anytime.
+ */
+app.get('/me', async (req, res) => {
+  const user = await currentUser(req);
+  if (!user) return signInFor(res, '/me');
+  const chosenName = await getPersonName({ email: user.email, githubId: user.id });
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(profilePage({ user, chosenName: chosenName || '', saved: req.query.saved === '1' }));
+});
+
+/** Set or change the name, person-wide. Empty clears it back to the derived one. */
+app.post('/me', async (req, res) => {
+  const user = await currentUser(req);
+  if (!user) return signInFor(res, '/me');
+  if (!user.email && !user.id) return res.redirect(303, '/me');
+  const name = String(req.body?.name || '').trim();
+  if (name) await setPersonName({ email: user.email, githubId: user.id, name });
+  else await clearPersonName({ email: user.email, githubId: user.id });
+  res.redirect(303, '/me?saved=1');
 });
 
 /** Share a connected cloud account with a project, as its fallback file reader. */

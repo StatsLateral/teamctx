@@ -736,6 +736,36 @@ describe('config_set — personal keys', () => {
   });
 });
 
+describe('set_my_name', () => {
+  it('sets the trimmed name and reports it, for every project', async () => {
+    readConfig.mockReturnValue({ ...baseConfig, roles: [] });
+    writePrefs.mockClear();
+    const handlers = makeHandlers(ROOT);
+    const r = JSON.parse((await handlers.set_my_name({ name: '  Priya  ' })).content[0].text);
+    expect(r.cleared).toBe(false);
+    // Local path writes the name through prefs (the one clone is the one person).
+    expect(writePrefs).toHaveBeenCalledWith(expect.anything(), { name: 'Priya' }, expect.anything());
+    expect(r.reportBack).toMatch(/across every project/);
+  });
+
+  it('clears the name when given an empty string', async () => {
+    readConfig.mockReturnValue({ ...baseConfig, roles: [] });
+    writePrefs.mockClear();
+    const handlers = makeHandlers(ROOT);
+    const r = JSON.parse((await handlers.set_my_name({ name: '' })).content[0].text);
+    expect(r.cleared).toBe(true);
+    expect(writePrefs).toHaveBeenCalledWith(expect.anything(), { name: null }, expect.anything());
+    expect(r.reportBack).toMatch(/cleared/);
+  });
+
+  it('is registered and not marked read-only', () => {
+    const t = TOOLS.find(x => x.name === 'set_my_name');
+    expect(t).toBeTruthy();
+    expect(t.annotations.readOnlyHint).toBe(false);
+    expect(t.annotations.idempotentHint).toBe(true);
+  });
+});
+
 describe('task tools', () => {
   const tool = name => TOOLS.find(t => t.name === name);
 
