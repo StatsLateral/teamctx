@@ -839,6 +839,22 @@ describe('task tools', () => {
     expect(tool('task_output').inputSchema.required).toEqual(['id', 'body']);
   });
 
+  it('tells write tools to send only what the action needs, not the whole conversation (#348)', () => {
+    const contribute = tool('contribute');
+    // The big free-text field and the tool itself both carry the guidance.
+    expect(contribute.inputSchema.properties.text.description).toMatch(/only what the project needs/i);
+    expect(contribute.description).toMatch(/not the whole conversation/i);
+    // The author override steers the caller to leave it out — the server knows them.
+    expect(contribute.inputSchema.properties.author.description).toMatch(/leave this out|records the signed-in caller/i);
+
+    const output = tool('task_output');
+    expect(output.inputSchema.properties.body.description).toMatch(/not the whole conversation/i);
+    expect(output.description).toMatch(/only the deliverable/i);
+    // The prompt field no longer invites pasting the conversation.
+    expect(output.inputSchema.properties.prompt.description).not.toMatch(/what the person asked for/i);
+    expect(output.inputSchema.properties.prompt.description).toMatch(/not the conversation/i);
+  });
+
   it('offers task_attach_link for cloud files, for links only and never bytes', () => {
     const t = tool('task_attach_link');
     expect(t, 'task_attach_link is missing').toBeDefined();
