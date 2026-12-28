@@ -212,7 +212,11 @@ function waitingItem({ q, view, origin, marked }) {
     })), projectBase(view), q.forTask)
     : [];
   const changes = q.forTask
-    ? ['Accepting it marks the task done and closes it, and records the acceptance in the context. Feedback instead leaves the task open.']
+    ? [q.taskAlreadyDone
+      // The task was marked done by hand while this waited; marking done did not
+      // decide it, so it belongs here. Say the task stays done either way (#375).
+      ? 'This task was already marked done by hand, so this submission waiting here is expected, not stale. Accepting records the acceptance in the context; feedback sends the work back. The task stays done either way.'
+      : 'Accepting it marks the task done and closes it, and records the acceptance in the context. Feedback instead leaves the task open.']
     : (Array.isArray(q.operations) ? q.operations : []).map(op => describeChange(op, tree)).filter(Boolean);
   const title = q.summary || changes[0] || '(no summary)';
   // Deciding happens in the assistant, so what the drawer hands over is a
@@ -255,7 +259,7 @@ function waitingItem({ q, view, origin, marked }) {
     <button type="button" class="qicon" data-open="view" aria-label="View ${esc(label)}" title="View details">${EYE}</button>
     <button type="button" class="qicon rv" data-open="review" aria-label="Review ${esc(label)}: approve or reject" title="Review: approve or reject">${REVIEW}</button>
   </span>
-  <span class="sub">${whoChip(q.author, view.agents)}<span class="where">· ${esc(where)}${date ? ` · ${esc(date)}` : ''}</span>${checks.length ? `<span class="chip warn">⚠ ${checks.length} to check against the record</span>` : ''}</span>
+  <span class="sub">${whoChip(q.author, view.agents)}<span class="where">· ${esc(where)}${date ? ` · ${esc(date)}` : ''}</span>${checks.length ? `<span class="chip warn">⚠ ${checks.length} to check against the record</span>` : ''}${q.taskAlreadyDone ? '<span class="chip">task already marked done</span>' : ''}</span>
 </div>`;
 }
 
