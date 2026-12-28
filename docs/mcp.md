@@ -59,7 +59,7 @@ the tier tables below group by blast radius, so a few member-level writes
   `get_role_context`, `list_roles`, `list_snapshots`, `get_snapshot`,
   `get_current_snapshot`, `list_pending_reviews`, `my_brief`, `get_status`,
   `get_config`, `get_stats`, `get_connect_url`, `list_members`, `list_tasks`,
-  `get_task`, `manager_list`.
+  `get_task`, `manager_list`, `send_feedback`.
 - **Writes** (`readOnlyHint: false`): everything else — `contribute`,
   `submit_contribution`, `task_output`, `task_attach_link`, `request_upload`,
   `task_add`, `task_submit`, `task_done`, `task_reopen`, `task_assign`,
@@ -98,6 +98,7 @@ no-false-read reason — it commits a compiled prompt.
 | `get_config` | Public config (never returns API keys). |
 | `get_stats({since?, workstream?})` | Team metrics from the project's own history — cadence, approval flow, freshness, task flow. Approval numbers are `null` when git history is unreachable (hosted), never zero. |
 | `get_connect_url` | The URL a member pastes into their AI client to reach this project. |
+| `send_feedback({title, description})` | For an idea to improve teamctx itself ("I wish teamctx could…"). Returns a GitHub link to a new feature request with the title and problem prefilled; the user edits it and submits it. teamctx files nothing and holds no token, and nothing is posted until the user presses Submit. The issue is public, so no team or project content goes in it. |
 | `ask({question, role?})` | Answer a question grounded in shared context. |
 | `suggest_roles({workstream?})` | AI-suggest 3-5 roles (dry-run; does not create them). |
 | `list_members` | The people on this project. A member is someone the manager put on the roster — **not** the same as having repository access. |
