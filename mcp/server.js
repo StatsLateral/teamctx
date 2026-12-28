@@ -12,6 +12,7 @@ import {
   readContributions, listTasks,
 } from '../src/storage.js';
 import { answerQuestion } from '../src/context.js';
+import { featureRequestUrl } from '../src/feedback-url.js';
 import { contradictionLabel, evidenceLabel } from '../src/contradictions.js';
 import { describeChange, asQuotedData } from '../src/change-labels.js';
 import { LABELS } from '../src/model.js';
@@ -214,6 +215,18 @@ export const TOOLS = [
     name: 'get_config',
     description: "Return the public project config (provider, model, manager, deployUrl, autoPush, roles, workstreams), plus `me` and `activeWorkstream` resolved for the calling user. `projectDefaults` holds what the repo's config.json says. Never returns API keys.",
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'send_feedback',
+    description: "When the user wants to suggest a feature or improvement for teamctx itself (\"I wish teamctx could…\"), returns a GitHub link to a new feature request with the title and problem prefilled. teamctx files nothing: show the user the link, tell them it opens a prefilled issue they can edit and submit, and that nothing is posted until they press Submit on GitHub. The issue lands in a PUBLIC repository, so put only the idea in `title`/`description` — never the team's name, members, project content, or anything private. Read-only; no credentials involved. Not for feedback about the user's own project — that is their context, not a teamctx issue.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'A short one-line summary of the idea, for the issue title.' },
+        description: { type: 'string', description: "The idea in the user's own terms — what they wish teamctx could do, and why. No team or project details." },
+      },
+      required: ['title', 'description'], additionalProperties: false,
+    },
   },
   {
     name: 'ask',
@@ -787,7 +800,7 @@ const READ_ONLY_TOOLS = new Set([
   'record_history', 'get_role_context', 'list_roles', 'list_snapshots', 'get_snapshot',
   'get_current_snapshot', 'list_pending_reviews', 'my_brief', 'get_status',
   'get_connect_url', 'get_config', 'get_stats', 'list_tasks', 'list_members',
-  'get_task', 'manager_list',
+  'get_task', 'manager_list', 'send_feedback',
 ]);
 // ask / suggest_roles / propose_structure write no project data, but each spends
 // the project's AI budget — a metered side effect — so they are deliberately not
@@ -2158,6 +2171,18 @@ export function makeHandlers(projectRoot) {
         workstreams: (r.workstreams || []).filter(w => inScope(allowed, resolveTarget(w.id))),
         roles: (r.roles || []).filter(role => inScope(allowed, resolveTarget(role.workstream))),
         scopedTo: allowed,
+      });
+    },
+
+    async send_feedback(args = {}) {
+      // Nothing is read or written: the user's idea becomes a prefilled GitHub
+      // link, which the user reviews, edits and submits. teamctx files nothing,
+      // so no token or project context is touched (#378).
+      const url = featureRequestUrl({ title: args.title, description: args.description });
+      return textResult({
+        url,
+        reportBack: `Show the user this link and tell them it opens a feature request on GitHub with the title and problem filled in, which they can edit before pressing Submit — nothing is posted until they do: ${url}`
+          + ' The issue is public, so do not add any team or project details to it.',
       });
     },
 
