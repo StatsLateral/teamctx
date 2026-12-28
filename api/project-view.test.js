@@ -163,6 +163,26 @@ describe('the manager looking at a project', () => {
     expect(body).toContain('adds the pricing tiers');
   });
 
+  it('flags a waiting submission whose task was already marked done by hand (#375)', async () => {
+    // A submission for a task that is already done still waits for a decision —
+    // marking done did not touch the queue — so the page flags it as expected,
+    // not stale. The flag has to survive the route's mapping of the queue onto
+    // the page, which the template-level test cannot see.
+    repo.files.set('.teamctx/queue/c-done.json', JSON.stringify({
+      id: 'c-done', number: '2.2', status: 'pending', author: 'Dev',
+      forTask: 'old-thing', outputs: [], workstream: 'tech',
+    }));
+    repo.files.set('.teamctx/queue/c-open.json', JSON.stringify({
+      id: 'c-open', number: '2.1', status: 'pending', author: 'Dev',
+      forTask: 'migrate-db', outputs: [], workstream: 'tech',
+    }));
+    const page = onPage((await visit('/project/acme/ledger?tab=review', MANAGER)).body);
+    // The done task's submission carries the chip; the open task's does not, so
+    // it appears exactly once.
+    expect(page).toContain('task already marked done');
+    expect(page.match(/task already marked done/g)).toHaveLength(1);
+  });
+
   it('ships the inline output preview wiring to the page (#249)', async () => {
     const { body } = await visit('/project/acme/ledger?tab=tasks', MANAGER);
     // The drawer can render an image inline and a CSV as a bounded table.

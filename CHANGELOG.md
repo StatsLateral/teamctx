@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Warn before closing a task that has submitted work waiting for a decision.**
+  Marking a task done does not touch the approval queue, by design — a submission
+  is its own item, and only approving it closes and locks the task — but nothing
+  said so, and a manager who marked a task done by hand could then see it still
+  sitting on their approval queue and take it for a bug. Now marking a task done,
+  through the `task_done` MCP tool or `teamctx task done`, warns when the task
+  still has a submission waiting, names it and who sent it, and says that marking
+  done neither approves nor rejects it. It is a warning, not a block. And a queued
+  submission whose task is already marked done is flagged as such — in
+  `list_pending_reviews` and on the project page — so it reads as expected rather
+  than as a stale leftover (#375).
+
 ## [0.6.0] - 2026-12-17
 
 ### Added

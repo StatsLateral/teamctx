@@ -16,7 +16,7 @@ import {
   writeConfig, writeProject, writeWorkstream, listQueue, readApprovals, listRejected,
   readContributions, readTree, readTask, listOutputs, writeTree,
 } from '../../src/storage.js';
-import { addTask, getTask, saveOutput, submitTask, setTaskStatus, removeTask } from './task.core.js';
+import { addTask, getTask, saveOutput, submitTask, setTaskStatus, removeTask, pendingSubmissionWarning } from './task.core.js';
 import { approveReview, rejectReview, listPendingReviews } from './review.core.js';
 import { touchesTask } from '../../src/task-history.js';
 import { proposeDiff, callClaude } from '../../src/ai.js';
@@ -324,5 +324,61 @@ describe('an accepted task', () => {
   it('does not lock a task that was only marked done by hand', async () => {
     await as(manager, () => setTaskStatus({ id: task.id, status: 'done', teamctxDir: dir }));
     await expect(as(manager, () => setTaskStatus({ id: task.id, status: 'open', teamctxDir: dir }))).resolves.toMatchObject({ unchanged: false });
+  });
+});
+
+describe('marking a task done while a submission waits (#375)', () => {
+  it('still marks done, and returns the pending submissions naming the item and who sent it', async () => {
+    await save(member, { body: 'v1' });
+    const r = await submit(member);
+    const done = await as(manager, () => setTaskStatus({ id: task.id, status: 'done', teamctxDir: dir }));
+    expect(done.task.status).toBe('done');
+    expect(done.pendingSubmissions).toEqual([
+      expect.objectContaining({ id: r.id, number: task.key, author: 'Priya' }),
+    ]);
+    // The submission is untouched: still waiting, not decided.
+    expect(listQueue(dir)).toHaveLength(1);
+  });
+
+  it('warns with words that name the submitter and say the decision is still open', async () => {
+    await save(member, { body: 'v1' });
+    await submit(member);
+    const done = await as(manager, () => setTaskStatus({ id: task.id, status: 'done', teamctxDir: dir }));
+    const warning = pendingSubmissionWarning(done.task, done.pendingSubmissions);
+    expect(warning).toMatch(/submitted work waiting for approval/);
+    expect(warning).toMatch(/Priya/);
+    expect(warning).toMatch(/does not approve or reject/);
+  });
+
+  it('carries nothing when the task has no submission waiting, nor on reopen or archive', async () => {
+    const done = await as(manager, () => setTaskStatus({ id: task.id, status: 'done', teamctxDir: dir }));
+    expect(done.pendingSubmissions).toBeUndefined();
+    expect(pendingSubmissionWarning(done.task, done.pendingSubmissions)).toBeNull();
+    const reopened = await as(manager, () => setTaskStatus({ id: task.id, status: 'open', teamctxDir: dir }));
+    expect(reopened.pendingSubmissions).toBeUndefined();
+    const archived = await as(manager, () => setTaskStatus({ id: task.id, status: 'archived', teamctxDir: dir }));
+    expect(archived.pendingSubmissions).toBeUndefined();
+  });
+
+  it('counts more than one waiting submission in the warning', async () => {
+    await save(member, { body: 'v1' });
+    await submit(member);
+    await save(member, { body: 'v2' });
+    await submit(member);
+    const done = await as(manager, () => setTaskStatus({ id: task.id, status: 'done', teamctxDir: dir }));
+    expect(done.pendingSubmissions).toHaveLength(2);
+    expect(pendingSubmissionWarning(done.task, done.pendingSubmissions)).toMatch(/2 submissions waiting/);
+  });
+
+  it('flags a queued submission whose task is already done, so the queue does not read as stale', async () => {
+    await save(member, { body: 'v1' });
+    await submit(member);
+    // While the task is still open the item is not flagged.
+    expect((await listPendingReviews({ teamctxDir: dir }))[0].taskAlreadyDone).toBeUndefined();
+    await as(manager, () => setTaskStatus({ id: task.id, status: 'done', teamctxDir: dir }));
+    const [item] = await listPendingReviews({ teamctxDir: dir });
+    expect(item.taskAlreadyDone).toBe(true);
+    expect(item.taskAlreadyDoneNote).toMatch(/already marked done/);
+    expect(item.taskAlreadyDoneNote).toMatch(/expected, not stale/);
   });
 });
