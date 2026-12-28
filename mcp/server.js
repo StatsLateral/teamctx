@@ -12,6 +12,7 @@ import {
   readContributions, listTasks,
 } from '../src/storage.js';
 import { answerQuestion } from '../src/context.js';
+import { featureRequestUrl } from '../src/feedback-url.js';
 import { contradictionLabel, evidenceLabel } from '../src/contradictions.js';
 import { describeChange, asQuotedData } from '../src/change-labels.js';
 import { LABELS } from '../src/model.js';
@@ -216,6 +217,18 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'send_feedback',
+    description: "When the user wants to suggest a feature or improvement for teamctx itself (\"I wish teamctx could…\"), returns a GitHub link to a new feature request with the title and problem prefilled. teamctx files nothing: show the user the link, tell them it opens a prefilled issue they can edit and submit, and that nothing is posted until they press Submit on GitHub. The issue lands in a PUBLIC repository, so put only the idea in `title`/`description` — never the team's name, members, project content, or anything private. Read-only; no credentials involved. Not for feedback about the user's own project — that is their context, not a teamctx issue.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'A short one-line summary of the idea, for the issue title.' },
+        description: { type: 'string', description: "The idea in the user's own terms — what they wish teamctx could do, and why. No team or project details." },
+      },
+      required: ['title', 'description'], additionalProperties: false,
+    },
+  },
+  {
     name: 'ask',
     description: "Ask a question answered from the team's shared context; optionally include a role's perspective. Pass audit=true to append a per-contribution source list to the answer.",
     inputSchema: {
@@ -291,14 +304,14 @@ export const TOOLS = [
   },
   {
     name: 'task_output',
-    description: "**Save what the person has produced on a task, word for word** (a draft, a plan, an analysis), so they and anyone else who picks the task up can carry on from it. Reach for it whenever the person says they are happy to keep it, or finishes a round of work, not only at the end. This is not a submission: nothing is queued, nobody is asked to approve it, and the project and the task are untouched. Pass the output itself as `body`, unabridged and unsummarised. Never describe it, shorten it, or say it is approved, final or done; it is a working output until the manager says otherwise. If this carries on from an earlier output, pass that output's id as `basedOn`. Refused above the length limit rather than cut short. Returns { output }.",
+    description: "**Save what the person has produced on a task, word for word** (a draft, a plan, an analysis), so they and anyone else who picks the task up can carry on from it. Reach for it whenever the person says they are happy to keep it, or finishes a round of work, not only at the end. This is not a submission: nothing is queued, nobody is asked to approve it, and the project and the task are untouched. Pass the output itself as `body`, unabridged and unsummarised. Never describe it, shorten it, or say it is approved, final or done; it is a working output until the manager says otherwise. If this carries on from an earlier output, pass that output's id as `basedOn`. Send only the deliverable itself — not the whole conversation, and no unrelated personal or sensitive detail. Refused above the length limit rather than cut short. Returns { output }.",
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', description: 'Task number such as 3.2, task id, or a unique prefix of one' },
-        body: { type: 'string', description: 'The output itself, in full' },
+        body: { type: 'string', description: 'The output itself, in full — the deliverable only, not the whole conversation or unrelated personal or sensitive detail.' },
         title: { type: 'string', description: 'A short label for the list, such as "Draft 2, trimmed to 150 words"' },
-        prompt: { type: 'string', description: 'What the person asked for that produced this' },
+        prompt: { type: 'string', description: 'A short line on what was asked for — not the conversation or unrelated detail.' },
         notes: { type: 'string', description: "The person's own notes on it, kept apart from the output" },
         basedOn: { type: 'string', description: 'The id of the output this carries on from' },
       },
@@ -375,13 +388,13 @@ export const TOOLS = [
   // Tier 1 — additive writes
   {
     name: 'contribute',
-    description: "**This is how anything gets into the shared context — there is no separate import step.** Reach for it both when a manager tells you what the project is about and when somebody sends finished work back. Defaults to enqueueing for the manager's review, so tell the user it was sent for review, not that it was added. **The exception is the manager's first contribution**: when get_status shows hasContext:false it lands on its own, since nobody else could review it. apply:true writes immediately and is the manager's alone, never for bulk content such as a long conversation or a document, which is exactly what review is for; asking for it without being the manager is not an error and loses nothing, the contribution simply takes the ordinary path and `applyRefused` says the flag was not honoured, so report where it went rather than sending the same text again. The AI classifies what it holds into the goal and why it matters, decisions, rules, allowed exceptions, assumptions and tasks, with the reason for each in its detail; `dropped` lists anything it proposed that was incomplete (for example an assumption with no owner) — say what was left out. When the person has just stated or reached a decision, a rule or a changed assumption, offer in one line to send it and call this only after they say yes; never repeat an offer for the same text, and a no is final for it. Returns { id, mode: \"queued\"|\"applied\"|\"no-op\", summary, operations, reportBack }. Returns `viewUrl`, the page where this can be read — always end your reply with it, on its own line, as a markdown link whose text is `viewLabel` (for example `[Open Workstream 4](viewUrl)`), and directly beneath it `tipsUrl` (the Tips & Tricks page) as `[Tips & Tricks](tipsUrl)`, also on its own line. If the client cannot show links, give each as a plain URL. Give `tipsUrl` every time, even when `viewUrl` is null. `view` carries the ids it was built from (owner, repo and the ws/item/task/review it names), so a link can still be assembled from the project address if you need to. When `viewUrl` is null there is no address recorded for this project: say that rather than inventing one, and `viewUrlError` says why.",
+    description: "**This is how anything gets into the shared context — there is no separate import step.** Reach for it both when a manager tells you what the project is about and when somebody sends finished work back. Defaults to enqueueing for the manager's review, so tell the user it was sent for review, not that it was added. **The exception is the manager's first contribution**: when get_status shows hasContext:false it lands on its own, since nobody else could review it. apply:true writes immediately and is the manager's alone, never for bulk content such as a long conversation or a document, which is exactly what review is for; asking for it without being the manager is not an error and loses nothing, the contribution simply takes the ordinary path and `applyRefused` says the flag was not honoured, so report where it went rather than sending the same text again. The AI classifies what it holds into the goal and why it matters, decisions, rules, allowed exceptions, assumptions and tasks, with the reason for each in its detail; `dropped` lists anything it proposed that was incomplete (for example an assumption with no owner) — say what was left out. When the person has just stated or reached a decision, a rule or a changed assumption, offer in one line to send it and call this only after they say yes; never repeat an offer for the same text, and a no is final for it. Send only what the project needs — not the whole conversation, and no unrelated personal or sensitive detail. Returns { id, mode: \"queued\"|\"applied\"|\"no-op\", summary, operations, reportBack }. Returns `viewUrl`, the page where this can be read — always end your reply with it, on its own line, as a markdown link whose text is `viewLabel` (for example `[Open Workstream 4](viewUrl)`), and directly beneath it `tipsUrl` (the Tips & Tricks page) as `[Tips & Tricks](tipsUrl)`, also on its own line. If the client cannot show links, give each as a plain URL. Give `tipsUrl` every time, even when `viewUrl` is null. `view` carries the ids it was built from (owner, repo and the ws/item/task/review it names), so a link can still be assembled from the project address if you need to. When `viewUrl` is null there is no address recorded for this project: say that rather than inventing one, and `viewUrlError` says why.",
     inputSchema: {
       type: 'object',
       properties: {
-        text: { type: 'string' },
+        text: { type: 'string', description: 'The work itself, in prose. Send only what the project needs — not the whole conversation, and no unrelated personal or sensitive detail.' },
         workstream: { type: 'string' },
-        author: { type: 'string' },
+        author: { type: 'string', description: 'Leave this out: teamctx records the signed-in caller. Only a person running their own script sets it, to attribute the work to themselves.' },
         decision: { type: 'boolean' },
         apply: { type: 'boolean', description: 'Write immediately; skips the review queue' },
         sources: SOURCES_INPUT,
@@ -395,7 +408,9 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        text: { type: 'string' }, workstream: { type: 'string' }, author: { type: 'string' },
+        text: { type: 'string', description: 'The work itself. Send only what the project needs, not the whole conversation.' },
+        workstream: { type: 'string' },
+        author: { type: 'string', description: 'Leave this out: teamctx records the signed-in caller.' },
       },
       required: ['text'], additionalProperties: false,
     },
@@ -785,7 +800,7 @@ const READ_ONLY_TOOLS = new Set([
   'record_history', 'get_role_context', 'list_roles', 'list_snapshots', 'get_snapshot',
   'get_current_snapshot', 'list_pending_reviews', 'my_brief', 'get_status',
   'get_connect_url', 'get_config', 'get_stats', 'list_tasks', 'list_members',
-  'get_task', 'manager_list',
+  'get_task', 'manager_list', 'send_feedback',
 ]);
 // ask / suggest_roles / propose_structure write no project data, but each spends
 // the project's AI budget — a metered side effect — so they are deliberately not
@@ -2159,6 +2174,18 @@ export function makeHandlers(projectRoot) {
       });
     },
 
+    async send_feedback(args = {}) {
+      // Nothing is read or written: the user's idea becomes a prefilled GitHub
+      // link, which the user reviews, edits and submits. teamctx files nothing,
+      // so no token or project context is touched (#378).
+      const url = featureRequestUrl({ title: args.title, description: args.description });
+      return textResult({
+        url,
+        reportBack: `Show the user this link and tell them it opens a feature request on GitHub with the title and problem filled in, which they can edit before pressing Submit — nothing is posted until they do: ${url}`
+          + ' The issue is public, so do not add any team or project details to it.',
+      });
+    },
+
     async ask(args = {}) {
       const { question, role, audit } = args;
       const teamctxDir = dir();
@@ -2549,7 +2576,7 @@ const AGENT_TOOL_DEFS = {
     inputSchema: {
       type: 'object',
       properties: {
-        text: { type: 'string', description: 'The work, in plain prose' },
+        text: { type: 'string', description: 'The work, in plain prose. Send only what the project needs, not unrelated detail.' },
         workstream: { type: 'string', description: "Which part of the project it belongs to. Omit for the agent's own." },
         decision: { type: 'boolean' },
         sources: SOURCES_INPUT,
